@@ -185,6 +185,64 @@ class CloudProbe {
                 verifyPause()
                 resumeAndVerify()
             }
+            if (surfaceNumber==0 && Build.VERSION.SDK_INT >= 35) {
+                repeat(2) {
+                    apply(true,false)
+                    verifyPause()
+                    resumeAndVerify()
+                }
+                repeat(4) {
+                    apply(true,true,screen=false)
+                    verifyPause()
+                    resumeAndVerify()
+                }
+                val start=SystemClock.elapsedRealtime()
+                val initial=changes.get()
+                val oldLoops=loops.get()
+                repeat(12) { window ->
+                    val previous=changes.get()
+                    Thread.sleep(5100)
+                    val delta=changes.get()-previous
+                    Log.i("WPH_QA","motion-window=$window changes=$delta")
+                    assertTrue("media stalled in window $window: $delta",delta>4)
+                }
+                Log.i("WPH_QA","soakMs="+(SystemClock.elapsedRealtime()-start)+
+                    " loops="+(loops.get()-oldLoops)+" changedRGB="+(changes.get()-initial))
+                assertTrue(loops.get()-oldLoops>=5)
+            }
+            if (surfaceNumber==1) {
+                val gl=renderer!!
+                for (effect in listOf("crossfade","zoom")) {
+                    val swaps=CountDownLatch(1)
+                    val before=changes.get()
+                    onGL {
+                        val b=android.graphics.Bitmap.createBitmap(120,200,android.graphics.Bitmap.Config.ARGB_8888)
+                        b.eraseColor(if (effect=="zoom") 0xff809a80.toInt() else 0xff0033ff.toInt())
+                        val still=GLVideoRenderer.StaticRenderSource(b)
+                        gl.setTransitionType(effect)
+                        gl.transitionTo(still)
+                        gl.awaitFirstFrame(still,effect,5000L,{ swaps.countDown() },{failed.set(it)})
+                    }
+                    repeat(40) { onGL { gl.draw() };Thread.sleep(35) }
+                    assertEquals(effect,0L,swaps.count)
+                    assertTrue(changes.get()>before)
+                    val check=CountDownLatch(1)
+                    val floor=changes.get()
+                    onGL {
+                        val newVideo=GLVideoRenderer.VideoDecoderRenderSource(context,uri,
+                            onDecodeFailure={ failed.set("decoder-switch") }) {
+                            counts.incrementAndGet()
+                            if (allowed.get()) gl.draw()
+                        }
+                        gl.transitionTo(newVideo)
+                        gl.awaitFirstFrame(newVideo,"motion",10000L,{ check.countDown() },{failed.set(it)})
+                    }
+                    assertTrue("return from $effect",check.await(13,TimeUnit.SECONDS))
+                    Thread.sleep(1800)
+                    Log.i("WPH_QA","effect=$effect motionAgain="+(changes.get()-floor))
+                    assertTrue(changes.get()-floor>=3)
+                }
+            }
             assertNull(failed.get())
         } finally {
             onGL { allowed.set(false); renderer?.release() }

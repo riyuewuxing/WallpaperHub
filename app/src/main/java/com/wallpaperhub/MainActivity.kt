@@ -7,6 +7,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.luminance
+import androidx.core.view.WindowCompat
+import com.wallpaperhub.ui.theme.LocalWallpaperVisuals
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wallpaperhub.playback.telemetry.WallpaperDebugLog
@@ -28,6 +32,15 @@ class MainActivity : ComponentActivity() {
             val themeVm: ThemeViewModel = viewModel()
             val profile by themeVm.profile.collectAsStateWithLifecycle()
             WallpaperHubTheme(profile = profile) {
+                val visuals = LocalWallpaperVisuals.current
+                // Scene contrast, not system day/night, determines the foreground of the transparent bars.
+                val lightStatus = visuals.background.luminance() > .35f
+                val lightNavigation = visuals.navigation.luminance() > .35f
+                SideEffect {
+                    val bars = WindowCompat.getInsetsController(window, window.decorView)
+                    bars.isAppearanceLightStatusBars = lightStatus
+                    bars.isAppearanceLightNavigationBars = lightNavigation
+                }
                 LaunchedEffect(Unit) {
                     WallpaperDebugLog.i("app_ui", "compose_root_entered", "activity" to debugId, "elapsedMs" to SystemClock.elapsedRealtime() - createdAtMs)
                 }

@@ -359,7 +359,11 @@ private fun PlaybackSettingsSheet(
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
         )
     }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // The default half-expanded state put the opt-in beneath the system bar after a weight change.
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),

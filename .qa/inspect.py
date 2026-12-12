@@ -51,7 +51,7 @@ if tap(nodes,'轮播'):
         for _ in range(3):
             if not any(x.get('text')=='播放设置' or x.get('content-desc')=='Close sheet' for x in nodes): break
             shell('input','keyevent','BACK')
-            nodes=snap('flow-back')
+            nodes=snap('flow-back'+str(_))
 if tap(nodes,'设置'):
     nodes=snap('settings')
     if tap(nodes,'主题与场景'): snap('theme')

@@ -63,6 +63,7 @@ jobs:
       - name: Generate test-only synthetic public fixtures
         run: |
           command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y ffmpeg)
+          python3 -c "import PIL" || python3 -m pip install --user pillow
           mkdir -p app/src/androidTest/assets app/src/androidTest/java/com/wallpaperhub
           cp .qa/PublicFixture.kt app/src/androidTest/java/com/wallpaperhub/
           ffmpeg -v error -f lavfi -i testsrc2=size=320x480:rate=24 -t 6 -c:v libx264 -pix_fmt yuv420p -movflags +faststart app/src/androidTest/assets/sample.mp4

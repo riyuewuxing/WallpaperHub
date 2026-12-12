@@ -49,5 +49,21 @@ adb logcat -b crash -d > out/crash.log
 grep -q 'OK (2 tests)' out/realProbe.log || echo 'instrumentation failed' > out/fail.txt
 adb shell am instrument -w -e class com.wallpaperhub.PublicFixture com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee out/fixture.log
 grep -q 'OK (1 test)' out/fixture.log
-python3 .qa/inspect.py
+timeout 260s python3 .qa/inspect.py
+find out -name '*.png' -exec sha256sum {} + > out/frames.sha256
+python3 - <<'PY'
+import glob
+import struct
+import hashlib
+from PIL import Image
+def test(f):
+    i=Image.open(f)
+    w,h=i.size
+    crop=i.crop((w//4,h//4,3*w//4,3*h//4))
+    return hashlib.sha256(crop.tobytes()).hexdigest()
+v=list(map(test,sorted(glob.glob('out/video-*.png'))))
+print('system preview, center with controls excluded',v)
+open('out/preview-center-hashes.txt','w').write('\n'.join(v))
+assert len(v)==6 and len(set(v))>=4
+PY
 test ! -s out/fail.txt
