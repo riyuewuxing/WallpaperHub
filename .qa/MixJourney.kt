@@ -89,7 +89,8 @@ class MixJourney {
     private fun screen(key: String, delay: Long=2100L) {
         Thread.sleep(delay)
         val image = checkNotNull(ui.takeScreenshot())
-        val controls = read(true)
+        // Capture the current tree; refresh individual targets or recover the tree when stale.
+        val controls = read()
         if (key == "42-small" || key == "43-scroll") {
             check(image.width == 1280 && image.height == 720)
             val rail = controls.filter { name(it) in setOf("增加","收藏优先（加权洗牌）","省电模式下继续播放动态壁纸") }
@@ -109,8 +110,10 @@ class MixJourney {
         image.recycle()
     }
     private fun click(label: String, optional: Boolean=false): Boolean {
-        repeat(if (optional) 2 else 7) {
-            val match = ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)?.lastOrNull { name(it)==label } ?: read(true).lastOrNull { name(it)==label }
+        repeat(if (optional) 2 else 7) { attempt ->
+            val match = ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)?.lastOrNull {
+                it.refresh() && it.isVisibleToUser && name(it)==label
+            } ?: read(attempt % 3 == 2).lastOrNull { name(it)==label && it.refresh() && name(it)==label }
             var p = match
             while (p!=null && !p.isClickable) p = p.parent
             if (p!=null && p.isEnabled && p.performAction(Node.ACTION_CLICK)) {
@@ -156,7 +159,7 @@ class MixJourney {
         if (p.queue.size!=size || item.isFavorite!=liked || p.currentIndex!=0) errors.add("plan:$size/$liked")
     }
     private fun enter(value: String) {
-        val edit = read().firstOrNull { it.isEditable } ?: error("No name field")
+        val edit = read().firstOrNull { it.isEditable && it.refresh() } ?: read(true).first { it.isEditable }
         val args = android.os.Bundle().apply {
             putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
         }
@@ -164,8 +167,11 @@ class MixJourney {
         Thread.sleep(1300)
     }
     private fun awaitLabel(label: String) {
-        repeat(8) {
-            if (read(true).any { name(it)==label }) return
+        repeat(8) { attempt ->
+            if (ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)?.any {
+                it.refresh() && it.isVisibleToUser && name(it)==label
+            } == true) return
+            if (read(attempt % 3 == 1).any { name(it)==label && it.refresh() && name(it)==label }) return
             Thread.sleep(480)
         }
         note("waiting for "+label+": "+read(true).map(::name).joinToString("|"))
@@ -215,7 +221,7 @@ class MixJourney {
             screen("09-shelf");need("查看");screen("10-check")
             need("取消")
             runBlocking { check(plans.getPlaylistState()!!.queue.size==12) }
-            need("查看");need("替换轮播")
+            awaitLabel("查看");need("查看");need("替换轮播")
             screen("11-playing")
             state(5,true)
             need("片单");screen("12-undo")
@@ -285,6 +291,12 @@ class MixJourney {
                 need("检查副本可读性")
                 awaitLabel("可读 40 · 待核对 1")
                 awaitLabel("未找到文件 · 收藏")
+                val warning = read(true).first { name(it)=="未找到文件 · 收藏" }
+                val bounds = Rect().also { warning.getBoundsInScreen(it) }
+                val viewport = checkNotNull(ui.takeScreenshot())
+                note("issue visibility "+bounds.toShortString()+" in "+viewport.height)
+                check(!bounds.isEmpty && bounds.top>0 && bounds.bottom<viewport.height-100)
+                viewport.recycle()
                 screen("24-unavailable")
                 check(runBlocking { dao.findById(entry.id) } == entry)
                 File(android.net.Uri.parse(source.uri).path!!).copyTo(f)

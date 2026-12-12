@@ -48,7 +48,7 @@ grep -q 'OK (1 test)' out/fixture.log
 for m in libraryToMix browseOnly copyAvailability crashRecoveryAndCoverage rollbackOnWriteFailure seekAndLargeMix; do
   adb shell input keyevent KEYCODE_WAKEUP
   adb shell wm dismiss-keyguard
-  timeout 350s adb shell am instrument -w -e synthetic yes -e class "com.wallpaperhub.MixJourney#$m" com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$m.txt" || echo "$m timed out" >>out/fail.txt
+  timeout 520s adb shell am instrument -w -e synthetic yes -e class "com.wallpaperhub.MixJourney#$m" com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$m.txt" || echo "$m timed out" >>out/fail.txt
   grep -q 'OK (1 test)' "out/$m.txt" || echo "$m failed" >>out/fail.txt
   adb shell dumpsys window windows | grep -E "mCurrentFocus|mFocusedApp" >>out/windows.txt || true
   adb shell am force-stop com.wallpaperhub

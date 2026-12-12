@@ -34,6 +34,9 @@ internal fun QueueSearch(index: QueueIndex, onDismiss: () -> Unit, browse: (Int)
         matches = withContext(Dispatchers.Default) { index.find(text, favoriteOnly, videoOnly) }
     }
     ModalBottomSheet(onDismissRequest = onDismiss,
+        // A fast result can replace the short loading pane while its show animation is running.
+        // Keep the expanded anchor stationary; the body scrolls, including above a visible IME.
+        modifier = Modifier.fillMaxHeight(0.82f),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         contentWindowInsets = { sheetContentInsets() }) {
         MatchSheetSystemBars()

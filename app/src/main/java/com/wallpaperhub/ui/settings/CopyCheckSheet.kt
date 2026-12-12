@@ -33,6 +33,9 @@ internal fun CopyCheckSheet(close: () -> Unit) {
         catch (_: Exception) { failed = true }
     }
     ModalBottomSheet(onDismissRequest = close,
+        // A fast result can replace the short loading pane while its show animation is running.
+        // Keep the expanded anchor stationary; the body scrolls, including above a visible IME.
+        modifier = Modifier.fillMaxHeight(0.82f),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         contentWindowInsets = { sheetContentInsets() }) {
         MatchSheetSystemBars()
@@ -63,7 +66,7 @@ internal fun CopyCheckSheet(close: () -> Unit) {
                 }
             }
             if (result != null && result.issues.isNotEmpty()) {
-                item { Text("先确认存储已挂载并重新检查。若仍无法读取，请核对下方文件名与备份。不要清除应用数据或用同名文件覆盖。优先列出轮播与收藏。") }
+                item { Text("请先确认存储已挂载，再复检。不要清除应用数据或用同名文件覆盖。轮播与收藏优先列出。", style = MaterialTheme.typography.bodyMedium) }
                 items(result.issues, key = { it.id }) { item ->
                     ElevatedCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

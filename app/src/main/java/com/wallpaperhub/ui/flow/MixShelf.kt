@@ -137,6 +137,9 @@ internal fun MixShelf(queue: List<WallpaperEntity>, onDismiss: () -> Unit, onAct
         }
     }
     ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() },
+        // A fast result can replace the short loading pane while its show animation is running.
+        // Keep the expanded anchor stationary; the body scrolls, including above a visible IME.
+        modifier = Modifier.fillMaxHeight(0.82f),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true,
             confirmValueChange = { it != SheetValue.Hidden || !busy }),
         contentWindowInsets = { sheetContentInsets() }) {
