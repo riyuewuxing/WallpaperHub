@@ -44,12 +44,12 @@ adb exec-out screencap -p > out/empty.png
 adb shell am force-stop com.wallpaperhub
 adb shell am instrument -w -e synthetic yes -e class com.wallpaperhub.CloudProbe com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee out/realProbe.log
 adb logcat -d -s WPH_TRACE WPH_QA > out/trace.txt
-grep -E 'WPH_QA|frame_progress|player_error' out/trace.txt | tail -60
+grep -E 'WPH_QA|frame_progress|player_error' out/trace.txt | tail -210
 adb logcat -b crash -d > out/crash.log
 grep -q 'OK (2 tests)' out/realProbe.log || echo 'instrumentation failed' > out/fail.txt
 adb shell am instrument -w -e class com.wallpaperhub.PublicFixture com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee out/fixture.log
 grep -q 'OK (1 test)' out/fixture.log
-timeout 260s python3 .qa/inspect.py
+timeout 360s python3 .qa/inspect.py
 find out -name '*.png' -exec sha256sum {} + > out/frames.sha256
 python3 - <<'PY'
 import glob

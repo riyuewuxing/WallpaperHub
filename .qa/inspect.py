@@ -11,7 +11,7 @@ def snap(name,xml=True):
     pause()
     (out/(name+'.png')).write_bytes(call('exec-out','screencap','-p'))
     if xml:
-        for _ in range(3):
+        for _ in range(4):
             try:
                 shell('uiautomator','dump','/sdcard/screen.xml')
                 s=shell('cat','/sdcard/screen.xml'); nodes=list(et.fromstring(s).iter('node'))
@@ -49,14 +49,14 @@ if tap(nodes,'轮播'):
             shell('input','swipe',450,1810,450,457,500)
             nodes=snap("after-scroll")
         for _ in range(3):
-            if not any(x.get('text')=='播放设置' or x.get('content-desc')=='Close sheet' for x in nodes): break
+            if any(x.get('text')=='设置' or x.get('content-desc')=='设置' for x in nodes): break
             shell('input','keyevent','BACK')
             nodes=snap('flow-back'+str(_))
 if tap(nodes,'设置'):
     nodes=snap('settings')
     if tap(nodes,'主题与场景'): snap('theme')
 shell("am","start","-a","android.service.wallpaper.CHANGE_LIVE_WALLPAPER","--ecn","android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT","com.wallpaperhub/.wallpaper.VideoWallpaperService")
-pause(10)
+pause(14)
 nodes=snap("system-preview")
 for i in range(6):
     (out/('video-%d.png'%i)).write_bytes(call('exec-out','screencap','-p'))

@@ -199,7 +199,7 @@ class CloudProbe {
                 val start=SystemClock.elapsedRealtime()
                 val initial=changes.get()
                 val oldLoops=loops.get()
-                repeat(12) { window ->
+                repeat(40) { window ->
                     val previous=changes.get()
                     Thread.sleep(5100)
                     val delta=changes.get()-previous
@@ -208,7 +208,7 @@ class CloudProbe {
                 }
                 Log.i("WPH_QA","soakMs="+(SystemClock.elapsedRealtime()-start)+
                     " loops="+(loops.get()-oldLoops)+" changedRGB="+(changes.get()-initial))
-                assertTrue(loops.get()-oldLoops>=5)
+                assertTrue(loops.get()-oldLoops>=20)
             }
             if (surfaceNumber==1) {
                 val gl=renderer!!
