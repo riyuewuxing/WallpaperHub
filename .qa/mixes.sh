@@ -38,11 +38,19 @@ install_pair() {
 find app/build/outputs -name '*.apk' -exec sha256sum {} + | tee out/apps.sha256
 install_pair .
 adb shell getprop ro.hardware | tee -a out/platform.txt
+# The new AVD may still be delivering its initial launcher transition after install.
+adb shell am start -W -S -n com.wallpaperhub/.MainActivity | tee out/cold-start.txt
+sleep 5
+adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' >out/windows.txt || true
+adb shell am force-stop com.wallpaperhub
 adb shell am instrument -w -e class com.wallpaperhub.PublicFixture com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee out/fixture.log
 grep -q 'OK (1 test)' out/fixture.log
 for m in libraryToMix browseOnly copyAvailability crashRecoveryAndCoverage rollbackOnWriteFailure seekAndLargeMix; do
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard
   timeout 350s adb shell am instrument -w -e synthetic yes -e class "com.wallpaperhub.MixJourney#$m" com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$m.txt" || echo "$m timed out" >>out/fail.txt
   grep -q 'OK (1 test)' "out/$m.txt" || echo "$m failed" >>out/fail.txt
+  adb shell dumpsys window windows | grep -E "mCurrentFocus|mFocusedApp" >>out/windows.txt || true
   adb shell am force-stop com.wallpaperhub
   adb pull /sdcard/Android/media/com.wallpaperhub/qa/. out >/dev/null 2>&1 || true
 done

@@ -1,1 +1,1 @@
-Refresh cached semantics before asserting dynamic counts and check missing local copies.
+Check current public candidate after the first-launch transition; record actual focused package.

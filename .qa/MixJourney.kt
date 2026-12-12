@@ -53,7 +53,10 @@ class MixJourney {
         app.startActivity(Intent(app,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         note("launched")
         repeat(50) {
-            if (ui.rootInActiveWindow?.packageName?.toString()==app.packageName && read().any { name(it)=="轮播" }) {
+            val window=ui.rootInActiveWindow
+            if (it%10==9) note("window="+window?.packageName+" "+read(true).map(::name).take(7))
+            if (window?.packageName?.toString()==app.packageName && (read().any { name(it)=="轮播" } ||
+                    read(true).any { name(it)=="轮播" })) {
                 note("root ready")
                 block(this)
                 onActivity { it.finish() }
@@ -61,6 +64,7 @@ class MixJourney {
             }
             Thread.sleep(400)
         }
+        screen("root-"+SystemClock.elapsedRealtime(),0)
         error("No active library on this AVD")
     }
     private fun onActivity(fn: (MainActivity)->Unit) {
