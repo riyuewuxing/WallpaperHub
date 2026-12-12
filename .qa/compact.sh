@@ -53,11 +53,18 @@ for method in liveControls pages configurations; do
   timeout 350s adb shell am instrument -w -e synthetic yes -e class "com.wallpaperhub.UiJourney#$method" com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$method.log" || echo "$method timeout" >>out/fail.txt
   grep -q 'OK (1 test)' "out/$method.log" || echo "$method failed" >>out/fail.txt
   adb shell am force-stop com.wallpaperhub
-  adb pull /sdcard/Android/data/com.wallpaperhub/files/qa/. out >/dev/null 2>&1 || true
+  adb pull /sdcard/Android/media/com.wallpaperhub/qa/. out >/dev/null 2>&1 || true
 done
-adb pull /sdcard/Android/data/com.wallpaperhub/files/qa/. out || true
+adb pull /sdcard/Android/media/com.wallpaperhub/qa/. out || echo "screens not exported" >>out/fail.txt
 adb logcat -b crash -d > out/crash.log
 adb logcat -d -s WPH_UI WPH_TRACE AndroidRuntime > out/trace.txt
 grep 'WPH_UI' out/trace.txt | tail -65 || true
 find out -name '*.png' -exec sha256sum {} + > out/frames.sha256
 test ! -s out/fail.txt
+
+for tag in 01 05 06 07 10 11 12 14 15 16 17 20 24 25 26 27 28 29 30 31 32 41 42 43 45 46 47;do
+ test -n "$(find out -name "$tag*.png" -size +1k -print -quit)" || exit 71
+done
+test "$(find out -name '*.png' -size +1k | wc -l)" -ge 44
+test "$(grep -c '^occurrences' out/controls.txt)" -eq 5
+if grep -E 'Process: com.wallpaperhub|>>> com.wallpaperhub' out/crash.log;then exit 72;fi
