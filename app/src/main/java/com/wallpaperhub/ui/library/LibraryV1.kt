@@ -201,6 +201,7 @@ fun LibraryV1(
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         NowPlayingHeroV2(
                             current = current,
+                            onFavorite = vm::toggleFavorite,
                             next = next,
                             phase = session.phase,
                             errorMessage = session.errorMessage,

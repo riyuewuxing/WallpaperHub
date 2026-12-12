@@ -1,6 +1,14 @@
 package com.wallpaperhub.ui.flow
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -77,8 +85,7 @@ fun FlowV1(
     val current = remember(queue, session.appliedUri, session.currentIndex) {
         queue.getOrNull(session.currentIndex)?.takeIf { it.uri == session.appliedUri }
             ?: queue.firstOrNull { it.uri == session.appliedUri }
-            ?: queue.getOrNull(session.currentIndex)
-            ?: queue.firstOrNull()
+
     }
     val next = remember(queue, session.nextPreviewUri) {
         session.nextPreviewUri?.let { uri -> queue.firstOrNull { it.uri == uri } }
@@ -179,6 +186,7 @@ fun FlowV1(
             item {
                 NowPlayingHeroV2(
                     current = current,
+                    onFavorite = vm::toggleFavorite,
                     next = next,
                     phase = session.phase,
                     errorMessage = session.errorMessage,
@@ -221,6 +229,7 @@ fun FlowV1(
             canClear = queue.isNotEmpty(),
             onDismiss = { settingsOpen = false },
             onPlan = applyPlan,
+            onPower = { VideoWallpaperSettings.updatePowerVideo(context, it) },
             onInterval = vm::updateRotateInterval,
             onTransitionType = vm::updateTransitionType,
             onClear = {
@@ -323,6 +332,7 @@ private fun PlaybackSettingsSheet(
     canClear: Boolean,
     onDismiss: () -> Unit,
     onPlan: (VideoWallpaperSettings.PlaybackMode, Boolean?) -> Unit,
+    onPower: (Boolean) -> Unit,
     onInterval: (Int) -> Unit,
     onTransitionType: (String) -> Unit,
     onClear: () -> Unit,
@@ -330,13 +340,23 @@ private fun PlaybackSettingsSheet(
     val choices = listOf(
         StrategyChoice("顺序", VideoWallpaperSettings.PlaybackMode.SEQUENTIAL, false),
         StrategyChoice("逆序", VideoWallpaperSettings.PlaybackMode.SEQUENTIAL, true),
-        StrategyChoice("Shuffle", VideoWallpaperSettings.PlaybackMode.SHUFFLE),
-        StrategyChoice("Random", VideoWallpaperSettings.PlaybackMode.RANDOM),
+        StrategyChoice("洗牌", VideoWallpaperSettings.PlaybackMode.SHUFFLE),
+        StrategyChoice("随机", VideoWallpaperSettings.PlaybackMode.RANDOM),
     )
 
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("清空轮播队列？") },
+            text = { Text("移除全部播放位置。图库、分组和收藏均保留。") },
+            confirmButton = { TextButton(onClick = { confirmClear = false; onClear() }) { Text("清空队列") } },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
+        )
+    }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -359,12 +379,19 @@ private fun PlaybackSettingsSheet(
                         FilterChip(
                             selected = selected,
                             onClick = { onPlan(choice.mode, choice.reversed) },
-                            label = { Text(choice.label, maxLines = 1) },
+                            label = { Text(choice.label) },
                             modifier = Modifier.weight(1f),
                         )
                     }
                 }
             }
+
+            PreferenceSwitch(
+                title = "省电模式下继续播放动态壁纸",
+                description = "仅在亮屏且壁纸可见时播放视频。会增加耗电和发热；系统、温控或超级省电仍可能暂停。",
+                checked = settings.allowPowerVideo,
+                onChange = onPower,
+            )
 
             SettingsSection("切换间隔") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -410,7 +437,7 @@ private fun PlaybackSettingsSheet(
 
             if (canClear) {
                 Surface(
-                    onClick = onClear,
+                    onClick = { confirmClear = true },
                     modifier = Modifier.fillMaxWidth(),
                     color = Color.Transparent,
                     contentColor = WallpaperTokens.Error,
@@ -433,6 +460,24 @@ private fun PlaybackSettingsSheet(
 }
 
 @Composable
+private fun PreferenceSwitch(
+    title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Composable
 private fun SettingsSection(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
@@ -442,8 +487,8 @@ private fun SettingsSection(title: String, content: @Composable () -> Unit) {
 
 private fun modeSummary(settings: VideoWallpaperSettings.Settings): String = when (settings.playbackMode) {
     VideoWallpaperSettings.PlaybackMode.SEQUENTIAL -> if (settings.sequentialReversed) "逆序" else "顺序"
-    VideoWallpaperSettings.PlaybackMode.SHUFFLE -> "Shuffle"
-    VideoWallpaperSettings.PlaybackMode.RANDOM -> "Random"
+    VideoWallpaperSettings.PlaybackMode.SHUFFLE -> "洗牌"
+    VideoWallpaperSettings.PlaybackMode.RANDOM -> "随机"
 }
 
 private fun intervalSummary(settings: VideoWallpaperSettings.Settings): String =

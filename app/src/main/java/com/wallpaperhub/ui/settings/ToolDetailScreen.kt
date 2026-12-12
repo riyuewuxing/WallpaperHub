@@ -89,7 +89,7 @@ fun ToolDetailScreen(
                 item {
                     when (toolId) {
                         "storage" -> StorageSettings(localStats, cacheSize, vm)
-                        "diagnostics" -> DiagnosticsSettings(session)
+                        "diagnostics" -> DiagnosticsSettings(session, vm.playlistQueue.collectAsStateWithLifecycle().value.size)
                         else -> TransitionSettings(transitionType, vm)
                     }
                 }
@@ -136,13 +136,13 @@ private fun SettingMetric(title: String, value: String) {
 }
 
 @Composable
-private fun DiagnosticsSettings(session: com.wallpaperhub.playback.model.PlaybackSession) {
+private fun DiagnosticsSettings(session: com.wallpaperhub.playback.model.PlaybackSession, count: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("仅用于开发验收。这里显示内部播放阶段、资源指纹和队列版本，不显示完整媒体 URI。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
         Text("播放阶段 · ${session.phase.name}", style = MaterialTheme.typography.titleMedium)
         Text("当前资源 · ${WallpaperDebugLog.uri(session.appliedUri)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("目标资源 · ${WallpaperDebugLog.uri(session.desiredUri)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("队列版本 · ${session.queueRevision} · ${session.queue.size} 项", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("队列版本 · ${session.queueRevision} · $count 项", color = MaterialTheme.colorScheme.onSurfaceVariant)
         val safeError = session.errorMessage?.let(WallpaperDebugLog::safeText)
         Text("最近错误 · ${safeError ?: "无"}", color = if (safeError == null) MaterialTheme.colorScheme.onSurfaceVariant else WallpaperTokens.Error)
     }

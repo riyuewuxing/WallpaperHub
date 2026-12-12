@@ -9,6 +9,14 @@ internal object WallpaperVisibilityPolicy {
     fun isActuallyVisible(visible: Boolean, screenOn: Boolean): Boolean =
         visible && screenOn
 
+    /** A user exception relaxes only our own power-save pause, never OS lifecycle or thermal limits.
+     * Preview and production use the same strict visible-frame rule, not the same command stream. */
+    fun canPlayVideo(
+        visible: Boolean, screenOn: Boolean, surfaceReady: Boolean, destroyed: Boolean,
+        powerSave: Boolean, optIn: Boolean, thermalSevere: Boolean,
+    ): Boolean = !destroyed && surfaceReady && isActuallyVisible(visible, screenOn) &&
+        !thermalSevere && (!powerSave || optIn)
+
     fun shouldPauseVideoDecoder(screenOn: Boolean, powerSave: Boolean): Boolean =
         !screenOn || powerSave
 

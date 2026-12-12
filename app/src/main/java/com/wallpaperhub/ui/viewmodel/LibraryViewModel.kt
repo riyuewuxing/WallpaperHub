@@ -198,7 +198,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
                 launch(Dispatchers.Main) { _adjustedCropUris.value = cropUris }
             }
         }
-        if (key == VideoWallpaperSettings.KEY_PLAYBACK_MODE || key == VideoWallpaperSettings.KEY_SEQUENTIAL_REVERSED || key == VideoWallpaperSettings.KEY_ROTATE_INTERVAL_SECONDS) {
+        if (key == VideoWallpaperSettings.KEY_POWER_VIDEO ||
+            key == VideoWallpaperSettings.KEY_FAVORITE_SHUFFLE ||
+            key == VideoWallpaperSettings.KEY_FAVORITE_WEIGHT ||
+            key == VideoWallpaperSettings.KEY_PLAYBACK_MODE || key == VideoWallpaperSettings.KEY_SEQUENTIAL_REVERSED || key == VideoWallpaperSettings.KEY_ROTATE_INTERVAL_SECONDS) {
             _playlistSettings.value = VideoWallpaperSettings.read(appContext)
         }
         if (key == VideoWallpaperSettings.KEY_PARALLAX_STRENGTH || key == VideoWallpaperSettings.KEY_TRANSITION_TYPE) {

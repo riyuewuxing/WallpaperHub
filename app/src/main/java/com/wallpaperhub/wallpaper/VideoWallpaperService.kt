@@ -143,7 +143,42 @@ class VideoWallpaperService : WallpaperService() {
         /** URI whose first visible frame is still pending; rotation must wait for it too. */
         private var pendingFrameUri: String? = null
         private var previewSurfaceChangedAtMs = 0L
-        private var isScreenOn = true
+        @Volatile private var isScreenOn = false
+        @Volatile private var output: Surface? = null
+        private var thermalSevere = false
+        private var unregisterThermal: (() -> Unit)? = null
+
+        private fun outputReady() = !engineDestroyed && output?.isValid == true && renderer != null
+
+        private fun allowVideoLocked() = WallpaperVisibilityPolicy.canPlayVideo(
+            visible, isScreenOn, outputReady(), engineDestroyed,
+            isPowerSaveModeActive, settings.allowPowerVideo, thermalSevere,
+        )
+
+        private fun redrawAllowed(): Boolean {
+            if (!outputReady() || thermalSevere) return false
+            val hasVideo = renderer?.currentSource is GLVideoRenderer.VideoDecoderRenderSource ||
+                renderer?.nextSource is GLVideoRenderer.VideoDecoderRenderSource
+            return if (hasVideo) allowVideoLocked() else
+                WallpaperVisibilityPolicy.shouldRunContinuousRendering(visible, isScreenOn, isPowerSaveModeActive)
+        }
+
+        @androidx.annotation.RequiresApi(29)
+        private fun observeThermal(pm: PowerManager) {
+            // Read-only hints. A device without a thermal service keeps its own platform protection.
+            runCatching {
+                val listener = PowerManager.OnThermalStatusChangedListener { level ->
+                    renderHandler.post {
+                        if (engineDestroyed) return@post
+                        thermalSevere = level >= PowerManager.THERMAL_STATUS_SEVERE
+                        applyPowerSaveStateLocked()
+                    }
+                }
+                pm.addThermalStatusListener(listener)
+                unregisterThermal = { pm.removeThermalStatusListener(listener) }
+                thermalSevere = pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+            }.onFailure { Log.w(TAG, "Thermal hints unavailable") }
+        }
 
         // 动态主题颜色缓冲
         private var cachedWallpaperColors: WallpaperColors? = null
@@ -174,8 +209,7 @@ class VideoWallpaperService : WallpaperService() {
                             if (catchUpRotationBeforeResumeLocked("screen_on")) {
                                 return@post
                             }
-                            (renderer?.currentSource as? GLVideoRenderer.VideoDecoderRenderSource)?.resume()
-                            (renderer?.nextSource as? GLVideoRenderer.VideoDecoderRenderSource)?.resume()
+                            resumeVideoSourcesLocked()
                             registerSensor()
                             startContinuousRedrawIfNeeded()
                             resumeRotateLocked()
@@ -260,11 +294,7 @@ class VideoWallpaperService : WallpaperService() {
                         "transitioning" to (renderer?.isTransitioning == true),
                     )
                 }
-                if (WallpaperVisibilityPolicy.shouldRunContinuousRendering(
-                        visible = visible,
-                        screenOn = isScreenOn,
-                        powerSave = isPowerSaveModeActive,
-                    )
+                if (redrawAllowed()
                 ) {
                     val current = renderer?.currentSource
                     val next = renderer?.nextSource
@@ -289,11 +319,7 @@ class VideoWallpaperService : WallpaperService() {
         private fun startContinuousRedrawIfNeeded() {
             android.view.Choreographer.getInstance().removeFrameCallback(redrawRunnable)
             lastRedrawCallbackAtMs = 0L
-            if (!WallpaperVisibilityPolicy.shouldRunContinuousRendering(
-                    visible = visible,
-                    screenOn = isScreenOn,
-                    powerSave = isPowerSaveModeActive,
-                )
+            if (!redrawAllowed()
             ) {
                 return
             }
@@ -302,6 +328,7 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         private fun registerSensor() {
+            if (thermalSevere || !outputReady()) return
             if (!WallpaperVisibilityPolicy.shouldRunContinuousRendering(
                     visible = visible,
                     screenOn = isScreenOn,
@@ -326,24 +353,26 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         private fun applyPowerSaveStateLocked() {
-            if (isPowerSaveModeActive) {
-                Log.d(TAG, "省电模式开启：挂起高刷与视频解码")
+            val play = allowVideoLocked()
+            WallpaperDebugLog.i(
+                "engine", "effective_video_policy", "engine" to engineId, "preview" to isPreview,
+                "powerSave" to isPowerSaveModeActive, "optIn" to settings.allowPowerVideo,
+                "visible" to visible, "screenOn" to isScreenOn, "surface" to outputReady(),
+                "thermalSevere" to thermalSevere, "mayPlay" to play,
+            )
+            if (thermalSevere || isPowerSaveModeActive || !play) {
                 unregisterSensor()
-                android.view.Choreographer.getInstance().removeFrameCallback(redrawRunnable)
-
-                // 挂起解码器
-                pauseVideoSourcesLocked()
-
-                // 重绘一次以确保展示静态帧
-                renderer?.draw()
-            } else {
-                Log.d(TAG, "省电模式关闭：恢复正常渲染")
-                if (WallpaperVisibilityPolicy.isActuallyVisible(visible, isScreenOn)) {
-                    resumeVideoSourcesLocked()
-                    registerSensor()
-                    startContinuousRedrawIfNeeded()
-                }
+                cancelHiddenCatchUpLocked()
             }
+            android.view.Choreographer.getInstance().removeFrameCallback(redrawRunnable)
+            if (!play) {
+                pauseVideoSourcesLocked()
+                if (outputReady() && visible && isScreenOn) renderer?.draw()
+                return
+            }
+            resumeVideoSourcesLocked()
+            registerSensor()
+            startContinuousRedrawIfNeeded()
         }
 
         private fun cancelDeferredVideoPauseLocked() {
@@ -359,7 +388,7 @@ class VideoWallpaperService : WallpaperService() {
 
         private fun scheduleVideoPauseLocked(reason: String) {
             cancelDeferredVideoPauseLocked()
-            if (!WallpaperVisibilityPolicy.shouldDeferVideoDecoderPause(
+            if (thermalSevere || !outputReady() || !WallpaperVisibilityPolicy.shouldDeferVideoDecoderPause(
                     visible = visible,
                     screenOn = isScreenOn,
                     powerSave = isPowerSaveModeActive,
@@ -405,7 +434,7 @@ class VideoWallpaperService : WallpaperService() {
 
         private fun resumeVideoSourcesLocked() {
             cancelDeferredVideoPauseLocked()
-            if (WallpaperVisibilityPolicy.shouldPauseVideoDecoder(isScreenOn, isPowerSaveModeActive)) return
+            if (!allowVideoLocked()) return
             (renderer?.currentSource as? GLVideoRenderer.VideoDecoderRenderSource)?.resume()
             (renderer?.nextSource as? GLVideoRenderer.VideoDecoderRenderSource)?.resume()
             renderer?.draw()
@@ -413,9 +442,7 @@ class VideoWallpaperService : WallpaperService() {
             // A short retry window prevents the EGL surface from staying black after returning home.
             listOf(120L, 360L).forEach { delayMs ->
                 renderHandler.postDelayed({
-                    if (WallpaperVisibilityPolicy.isActuallyVisible(visible, isScreenOn) &&
-                        !WallpaperVisibilityPolicy.shouldPauseVideoDecoder(isScreenOn, isPowerSaveModeActive)
-                    ) {
+                    if (allowVideoLocked()) {
                         (renderer?.currentSource as? GLVideoRenderer.VideoDecoderRenderSource)?.resume()
                         (renderer?.nextSource as? GLVideoRenderer.VideoDecoderRenderSource)?.resume()
                         renderer?.draw()
@@ -557,7 +584,9 @@ class VideoWallpaperService : WallpaperService() {
             prefs().registerOnSharedPreferenceChangeListener(this)
 
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            isScreenOn = pm.isInteractive
             isPowerSaveModeActive = pm.isPowerSaveMode
+            if (Build.VERSION.SDK_INT >= 29) observeThermal(pm)
 
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
@@ -859,6 +888,7 @@ class VideoWallpaperService : WallpaperService() {
                     )
                     return@post
                 }
+                output = surface
                 surfaceWidth = width
                 surfaceHeight = height
 
@@ -954,7 +984,11 @@ class VideoWallpaperService : WallpaperService() {
                 "visible" to visible,
                 "current" to WallpaperDebugLog.uri(currentEntryLocked()?.uri),
             )
+            output = null
+            loadJob?.cancel()
             val posted = renderHandler.post {
+                output = null
+                pauseVideoSourcesLocked()
                 pauseRotateLocked("surface_destroyed")
                 cancelHiddenCatchUpLocked()
                 unregisterSensor()
@@ -1017,6 +1051,9 @@ class VideoWallpaperService : WallpaperService() {
 
         override fun onDestroy() {
             engineDestroyed = true
+            output = null
+            runCatching { unregisterThermal?.invoke() }
+            unregisterThermal = null
             renderHandler.removeCallbacks(renderHeartbeat)
             renderHandler.post { cancelDeferredVideoPauseLocked() }
             WallpaperDebugLog.i(
@@ -1084,6 +1121,13 @@ class VideoWallpaperService : WallpaperService() {
                                 loadQueueAndRebuild(videoUri, includeStartWhenMissing = true, forceRestart = true)
                             }
                         }
+                    }
+                }
+                VideoWallpaperSettings.KEY_POWER_VIDEO -> {
+                    renderHandler.post {
+                        if (engineDestroyed) return@post
+                        settings = VideoWallpaperSettings.read(this@VideoWallpaperService)
+                        applyPowerSaveStateLocked()
                     }
                 }
                 VideoWallpaperSettings.KEY_ROTATE_INTERVAL_SECONDS,
@@ -1381,7 +1425,8 @@ class VideoWallpaperService : WallpaperService() {
             val switchStartedAt = SystemClock.elapsedRealtime()
             cancelDeferredVideoPauseLocked()
             val hiddenAtSwitch = !WallpaperVisibilityPolicy.isActuallyVisible(visible, isScreenOn)
-            val suppressTransitionForThisSwitch = suppressNextMediaTransition || hiddenAtSwitch
+            val suppressTransitionForThisSwitch = suppressNextMediaTransition || hiddenAtSwitch ||
+                thermalSevere || isPowerSaveModeActive
             suppressNextMediaTransition = false
             fun transitionToSource(source: RenderSource) {
                 if (suppressTransitionForThisSwitch) {
@@ -1401,7 +1446,7 @@ class VideoWallpaperService : WallpaperService() {
             }
             cancelHiddenCatchUpLocked()
             rotationTimer.clear()
-            Log.d(TAG, "播放列表切换：type=${entry.type}, uri=${entry.uri}")
+            Log.d(TAG, "播放列表切换：type=${entry.type}, uri=${WallpaperDebugLog.uri(entry.uri)}")
             WallpaperDebugLog.i(
                 "engine",
                 "media_switch_start",
@@ -1511,7 +1556,7 @@ class VideoWallpaperService : WallpaperService() {
                             return@post
                         }
                         if (bitmap == null) {
-                            Log.w(TAG, "无法解码静态图片，跳到下一项：${entry.uri}")
+                            Log.w(TAG, "无法解码静态图片，跳到下一项：${WallpaperDebugLog.uri(entry.uri)}")
                             consecutiveFailures++
                             WallpaperDebugLog.e(
                                 "engine",
@@ -1554,7 +1599,10 @@ class VideoWallpaperService : WallpaperService() {
                             this@VideoWallpaperService,
                             entry.uri
                         ) {
-                            if (currentGen == playGeneration && !isPowerSaveModeActive) {
+                            if (currentGen == playGeneration && outputReady() &&
+                                (allowVideoLocked() || pendingFrameUri == entry.uri.toString() &&
+                                    renderer?.isAwaitingFirstFrame == true)
+                            ) {
                                 renderer?.draw()
                             } else if (!generationMismatchLogged) {
                                 generationMismatchLogged = true
@@ -1570,6 +1618,7 @@ class VideoWallpaperService : WallpaperService() {
                                 )
                             }
                         }
+                        if (!allowVideoLocked()) source.pause()
                         transitionToSource(source)
                         WallpaperDebugLog.i(
                             "engine",
@@ -1586,9 +1635,7 @@ class VideoWallpaperService : WallpaperService() {
                         renderer?.draw()
                         startContinuousRedrawIfNeeded()
 
-                        if (isPowerSaveModeActive) {
-                            source.pause()
-                        }
+                        if (!allowVideoLocked()) pauseVideoSourcesLocked()
 
                         scheduleRotateLocked()
                     }
@@ -1647,7 +1694,7 @@ class VideoWallpaperService : WallpaperService() {
                         "attempt" to attempt,
                         "preview" to isPreview,
                     )
-                    if (!visible || !isScreenOn || isPowerSaveModeActive) {
+                    if (!allowVideoLocked()) {
                         val videoSource = source as? GLVideoRenderer.VideoDecoderRenderSource
                         if (videoSource != null) {
                             if (WallpaperVisibilityPolicy.shouldDeferVideoDecoderPause(
@@ -1730,7 +1777,7 @@ class VideoWallpaperService : WallpaperService() {
                             maxAttempts = MAX_FIRST_FRAME_ATTEMPTS,
                         )
                     ) {
-                        Log.w(TAG, "First frame still pending for ${entry.uri}; retry $attempt/$MAX_FIRST_FRAME_ATTEMPTS")
+                        Log.w(TAG, "First frame still pending for ${WallpaperDebugLog.uri(entry.uri)}; retry $attempt/$MAX_FIRST_FRAME_ATTEMPTS")
                         renderHandler.post {
                             val currentRenderer = renderer
                             val stillBound = currentRenderer != null &&
@@ -1939,7 +1986,7 @@ class VideoWallpaperService : WallpaperService() {
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "ImageDecoder 解码失败，尝试 BitmapFactory：$uri", e)
+                    Log.w(TAG, "ImageDecoder 解码失败，尝试 BitmapFactory：${WallpaperDebugLog.uri(uri)}")
                 }
             }
             val resolver = this@VideoWallpaperService.contentResolver
@@ -2156,7 +2203,7 @@ class VideoWallpaperService : WallpaperService() {
          */
         private fun scheduleHiddenCatchUpLocked(reason: String) {
             cancelHiddenCatchUpLocked()
-            if (!WallpaperVisibilityPolicy.canRunHiddenCatchUp(
+            if (thermalSevere || !outputReady() || !WallpaperVisibilityPolicy.canRunHiddenCatchUp(
                     visible = visible,
                     screenOn = isScreenOn,
                     powerSave = isPowerSaveModeActive,

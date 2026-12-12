@@ -6,6 +6,9 @@ import android.content.SharedPreferences
 /** Playback settings. Strategy generates a full plan; the renderer only consumes that plan. */
 object VideoWallpaperSettings {
     const val PREFS_NAME = "video_wallpaper_prefs"
+    const val KEY_POWER_VIDEO = "allow_visible_video_in_saver"
+    const val KEY_FAVORITE_SHUFFLE = "favorite_shuffle"
+    const val KEY_FAVORITE_WEIGHT = "favorite_weight"
     const val KEY_VIDEO_URI = "video_uri"
     const val KEY_ROTATE_INTERVAL_SECONDS = "rotate_interval_seconds"
     const val KEY_RANDOM_ENABLED = "random_enabled"
@@ -48,6 +51,9 @@ object VideoWallpaperSettings {
         val parallaxStrength: Float = 1.0f,
         /** false = newest -> oldest, true = oldest -> newest. Only meaningful in SEQUENTIAL. */
         val sequentialReversed: Boolean = false,
+        val allowPowerVideo: Boolean = false,
+        val favoriteShuffle: Boolean = false,
+        val favoriteWeight: Int = 3,
     )
 
     val intervalOptions: List<Pair<Int, String>> = listOf(
@@ -79,7 +85,14 @@ object VideoWallpaperSettings {
                 ?: "crossfade",
             parallaxStrength = prefs.getFloat(KEY_PARALLAX_STRENGTH, 1.0f).coerceIn(0f, 2f),
             sequentialReversed = prefs.getBoolean(KEY_SEQUENTIAL_REVERSED, false),
+            allowPowerVideo = prefs.getBoolean(KEY_POWER_VIDEO, false),
+            favoriteShuffle = prefs.getBoolean(KEY_FAVORITE_SHUFFLE, false),
+            favoriteWeight = prefs.getInt(KEY_FAVORITE_WEIGHT, 3).coerceIn(1, 10),
         )
+    }
+
+    fun updatePowerVideo(context: Context, allowed: Boolean) {
+        prefs(context).edit().putBoolean(KEY_POWER_VIDEO, allowed).apply()
     }
 
     fun updateRotateInterval(context: Context, seconds: Int) {

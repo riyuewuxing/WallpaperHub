@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -101,6 +103,7 @@ fun NowPlayingHeroV2(
     onPrimary: () -> Unit,
     onNext: () -> Unit,
     onOpenFlow: (() -> Unit)?,
+    onFavorite: ((WallpaperEntity) -> Unit)? = null,
     heroHeight: Dp = 390.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -167,6 +170,20 @@ fun NowPlayingHeroV2(
                     errorMessage = errorMessage,
                     modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
                 )
+                if (current != null && onFavorite != null) {
+                    IconToggleButton(
+                        checked = current.isFavorite,
+                        onCheckedChange = { onFavorite(current) },
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                            .size(48.dp).background(Color.Black.copy(alpha = 0.62f), CircleShape),
+                    ) {
+                        Icon(
+                            if (current.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (current.isFavorite) "取消收藏当前壁纸" else "收藏当前壁纸",
+                            tint = if (current.isFavorite) Color(0xFFFF617B) else Color.White,
+                        )
+                    }
+                }
             }
         }
 
