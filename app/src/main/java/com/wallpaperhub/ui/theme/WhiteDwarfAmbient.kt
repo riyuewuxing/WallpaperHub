@@ -2,12 +2,7 @@ package com.wallpaperhub.ui.theme
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -31,28 +26,8 @@ internal fun WhiteDwarfAmbientCanvas(
     modifier: Modifier = Modifier,
 ) {
     val visuals = LocalWallpaperVisuals.current
-    val motionEnabled = particleStrength > 0f
-    var seconds by remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(targetFps, motionEnabled) {
-        if (!motionEnabled) {
-            seconds = 0f
-            return@LaunchedEffect
-        }
-        val fps = targetFps.coerceIn(15, 60)
-        val intervalNanos = 1_000_000_000L / fps
-        var origin = 0L
-        var lastPublished = 0L
-        while (true) {
-            withFrameNanos { frame ->
-                if (origin == 0L) origin = frame
-                if (lastPublished == 0L || frame - lastPublished >= intervalNanos) {
-                    lastPublished = frame
-                    seconds = (frame - origin) / 1_000_000_000f
-                }
-            }
-        }
-    }
+    val active = rememberLifecycleActive()
+    val seconds by rememberSceneClock("white-dwarf", active && particleStrength > 0f, targetFps)
 
     Canvas(modifier) {
         val detail = detailScale.coerceIn(0.25f, 1f)

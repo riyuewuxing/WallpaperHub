@@ -52,35 +52,17 @@ internal fun WallpaperSceneCanvas(
     val context = LocalContext.current
     val lifecycleActive = rememberLifecycleActive()
     val motionEnabled = profile.backgroundMotionLevel > 0 && profile.performanceMode > 0 && lifecycleActive
-    var seconds by remember(profile.sceneId, motionEnabled) { mutableFloatStateOf(0f) }
+    val seconds by rememberSceneClock(profile.sceneId, motionEnabled, targetFps)
 
-    LaunchedEffect(profile.sceneId, motionEnabled, targetFps) {
-        if (!motionEnabled) {
-            seconds = 0f
-            return@LaunchedEffect
-        }
-        val fps = targetFps.coerceIn(15, 60)
-        val intervalNanos = 1_000_000_000L / fps
-        var origin = 0L
-        var lastPublished = 0L
-        while (true) {
-            withFrameNanos { frame ->
-                if (origin == 0L) origin = frame
-                if (lastPublished == 0L || frame - lastPublished >= intervalNanos) {
-                    lastPublished = frame
-                    seconds = (frame - origin) / 1_000_000_000f
-                }
-            }
-        }
-    }
-
-    val parallax = rememberSceneParallax(
+    val parallaxState = rememberSceneParallax(
         context = context,
         enabled = profile.parallaxLevel > 0 && profile.performanceMode > 0 && lifecycleActive,
         level = profile.parallaxLevel,
     )
 
     Canvas(modifier) {
+        // Sensor and clock values invalidate drawing, not composition or layout.
+        val parallax = parallaxState()
         val speed = when (profile.sceneSpeedLevel) { 0 -> 0.48f; 1 -> 0.72f; 3 -> 1.36f; else -> 1f }
         val t = seconds * speed
         val detail = detailScale.coerceIn(0.25f, 1f)
@@ -105,7 +87,27 @@ internal fun WallpaperSceneCanvas(
 }
 
 @Composable
-private fun rememberLifecycleActive(): Boolean {
+internal fun rememberSceneClock(key: String, active: Boolean, targetFps: Int): androidx.compose.runtime.State<Float> {
+    val elapsed = remember(key) { mutableFloatStateOf(0f) }
+    // A scroll, navigation or FPS-budget change must not rewind the entire scene to t=0.
+    LaunchedEffect(key, active, targetFps) {
+        if (!active) return@LaunchedEffect
+        val budget = 1_000_000_000L / targetFps.coerceIn(15, 60)
+        var previous = 0L
+        while (true) withFrameNanos { now ->
+            if (previous == 0L) previous = now
+            val delta = now - previous
+            if (delta >= budget - 200_000L) {
+                elapsed.floatValue += delta.coerceAtMost(250_000_000L) / 1_000_000_000f
+                previous = now
+            }
+        }
+    }
+    return elapsed
+}
+
+@Composable
+internal fun rememberLifecycleActive(): Boolean {
     val owner = LocalLifecycleOwner.current
     var active by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(owner) {
@@ -117,7 +119,7 @@ private fun rememberLifecycleActive(): Boolean {
 }
 
 @Composable
-private fun rememberSceneParallax(context: Context, enabled: Boolean, level: Int): SceneParallax {
+private fun rememberSceneParallax(context: Context, enabled: Boolean, level: Int): () -> SceneParallax {
     val owner = LocalLifecycleOwner.current
     var x by remember { mutableFloatStateOf(0f) }
     var y by remember { mutableFloatStateOf(0f) }
@@ -178,7 +180,7 @@ private fun rememberSceneParallax(context: Context, enabled: Boolean, level: Int
         if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) register()
         onDispose { owner.lifecycle.removeObserver(observer); unregister() }
     }
-    return SceneParallax(x, y)
+    return { SceneParallax(x, y) }
 }
 
 private fun DrawScope.drawEventHorizon(v: WallpaperVisuals, t: Float, intensity: Float, particles: Float, profile: ThemeProfile, parallax: SceneParallax, detail: Float) {

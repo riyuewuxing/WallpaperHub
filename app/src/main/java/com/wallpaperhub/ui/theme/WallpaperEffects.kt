@@ -20,7 +20,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -32,6 +34,23 @@ import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+
+// Budget only the translucent procedural overlay during a busy gesture/transition. The raster
+// scene, wallpaper previews, controls and text always retain the full output resolution.
+private fun Modifier.sceneLayer(busy: Boolean, overlayAlpha: Float) = layout { measurable, bounds ->
+    val w = bounds.maxWidth
+    val h = bounds.maxHeight
+    val divisor = if (busy && w >= 720 && h >= 720) 2 else 1
+    val child = measurable.measure(Constraints.fixed(w / divisor, h / divisor))
+    layout(w, h) {
+        child.placeWithLayer(0, 0) {
+            transformOrigin = TransformOrigin(0f, 0f)
+            scaleX = w.toFloat() / child.width.coerceAtLeast(1)
+            scaleY = h.toFloat() / child.height.coerceAtLeast(1)
+            alpha = overlayAlpha
+        }
+    }
+}
 
 private data class TapBurst(val x: Float, val y: Float, val startedAtNanos: Long)
 
@@ -196,7 +215,7 @@ fun WallpaperBackdrop(
                 detailScale = detailScale,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = proceduralOverlayAlpha },
+                    .sceneLayer(renderBusy, proceduralOverlayAlpha),
             )
         } else {
             // Existing procedural engine becomes a translucent dynamic overlay: particles, corona,
@@ -210,7 +229,7 @@ fun WallpaperBackdrop(
                 detailScale = detailScale,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = proceduralOverlayAlpha },
+                    .sceneLayer(renderBusy, proceduralOverlayAlpha),
             )
         }
 
