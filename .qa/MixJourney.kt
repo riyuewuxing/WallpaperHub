@@ -220,6 +220,37 @@ class MixJourney {
         finish()
     }
 
+    @Test fun browseOnly() {
+        guard()
+        val before = runBlocking { plans.getPlaylistState()!! }
+        check(before.queue.size==12)
+        withRoot {
+            need("轮播")
+            repeat(4) { if (read().none { name(it)=="查找位置" }) scroll() }
+            screen("18-slots")
+            need("查找位置");screen("19-search")
+            need("仅收藏")
+            check(read().any { name(it)=="共 6 个位置" })
+            need("仅视频")
+            check(read().any { name(it)=="共 3 个位置" })
+            screen("20-filter")
+            need("仅收藏");need("仅视频")
+            enter("Evening")
+            check(read().any { name(it)=="共 3 个位置" })
+            need("清除")
+            enter("#11")
+            screen("21-single")
+            check(read().any { name(it)=="共 1 个位置" })
+            need(name(read().first { name(it).startsWith("第 11 个位置") }))
+            repeat(3) { if (read().none { name(it)=="11 / 12" }) scroll() }
+            screen("22-position")
+            check(read().any { name(it)=="11 / 12" })
+        }
+        check(runBlocking { plans.getPlaylistState() } == before)
+        note("browse: filters, group, exact slot, position 11, playback unchanged")
+        finish()
+    }
+
     @Test fun crashRecoveryAndCoverage() = runBlocking {
         guard()
         val lib=MixLibrary(app)
@@ -233,12 +264,12 @@ class MixJourney {
         coord.reconcile(app)
         check(VideoWallpaperSettings.read(app).playbackMode==VideoWallpaperSettings.PlaybackMode.SHUFFLE)
         check(VideoWallpaperSettings.read(app).favoriteWeight==3)
-        check(plans.getPlaylistState()!!==before)
+        check(plans.getPlaylistState()!! == before)
         val stale=coord.previewMix(app,saved)
         // Change the favorite split after preview. Restoring stale data must not change the queue.
         coord.flipFavorites(app,listOf("fixture-9"))
         check(runCatching { coord.activateMix(app,stale) }.exceptionOrNull() is MixChanged)
-        check(plans.getPlaylistState()!!==before)
+        check(plans.getPlaylistState()!! == before)
         coord.flipFavorites(app,listOf("fixture-9"))
         val removed=dao.findById("fixture-10")!!
         dao.deleteById(removed.id)
@@ -251,7 +282,7 @@ class MixJourney {
         val active=plans.getPlaylistState()!!
         check(active.queue.size==4 && removed.uri !in active.queue)
         plans.markRuntimeApplied(removed.uri,0,expectedRevision=oldRevision)
-        check(plans.getPlaylistState()!!==active)
+        check(plans.getPlaylistState()!! == active)
         val last=lib.items.first().single { it.id=="previous" }
         coord.clearMembers(app)
         check(plans.getPlaylistState()!!.queue.isEmpty())
