@@ -100,6 +100,14 @@ class StaticImagePreloader(
                     decoded = null // cache owns it now
                 }
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: java.io.IOException) {
+            // Speculative reads can race a move or deletion. The renderer handles a real failure.
+        } catch (_: SecurityException) {
+            // Persisted SAF permission was revoked; never retry or log the URI here.
+        } catch (_: IllegalArgumentException) {
+            // Unsupported/corrupt provider response.
         } finally {
             decoded?.takeIf { !it.isRecycled }?.recycle()
             synchronized(inFlight) { inFlight.remove(uri) }

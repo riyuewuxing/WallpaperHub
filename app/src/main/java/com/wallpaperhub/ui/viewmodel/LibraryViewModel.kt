@@ -343,6 +343,17 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
         }
     }
 
+    fun toggleFavorites(entities: List<WallpaperEntity>) {
+        viewModelScope.launch { repo.toggleFavorites(entities) }
+    }
+
+    fun configureShuffle(enabled: Boolean, weight: Int) {
+        viewModelScope.launch {
+            runCatching { PlaybackOrderCoordinator.updateWeight(appContext, enabled, weight) }
+                .onFailure { _events.send("播放规则未保存，请检查存储空间后重试") }
+        }
+    }
+
     fun toggleFavorite(entity: WallpaperEntity) { viewModelScope.launch { repo.toggleFavorite(entity) } }
 
     fun togglePlaylist(entity: WallpaperEntity) {

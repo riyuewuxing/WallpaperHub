@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: wallpaperhub-v2-test-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-and-test:
@@ -60,7 +60,7 @@ jobs:
         shell: bash
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :benchmark:assembleAndroidTest --stacktrace --no-configuration-cache --continue
+          ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :benchmark:assembleBenchmark --max-workers=2 --stacktrace --no-configuration-cache --continue
 
       - name: Index tests and outputs
         if: always()
@@ -70,6 +70,12 @@ jobs:
           import glob,xml.etree.ElementTree as et
           files=glob.glob("app/build/test-results/testDebugUnitTest/*.xml")
           print("tests:",len(files),{k:sum(int(et.parse(f).getroot().get(k,"0")) for f in files) for k in ["tests","failures","errors","skipped"]})
+          for f in files:
+              if "WeightedShuffleTest" in f: print(et.parse(f).findtext("system-out"))
+          reports=glob.glob("app/build/reports/lint-results-debug.xml")
+          if reports:
+              from collections import Counter
+              print("lint:",Counter(x.get("severity") for x in et.parse(reports[0]).getroot()))
           PY
       - name: Evidence
         if: always()

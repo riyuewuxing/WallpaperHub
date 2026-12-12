@@ -291,7 +291,7 @@ fun LibraryV1(
                         count = selected.size,
                         onAddToPlaylist = { vm.addToPlaylist(selected); vm.clearSelection() },
                         onFavorite = {
-                            selected.forEach(vm::toggleFavorite)
+                            vm.toggleFavorites(selected)
                             vm.clearSelection()
                         },
                         onDelete = { confirmDelete = true },

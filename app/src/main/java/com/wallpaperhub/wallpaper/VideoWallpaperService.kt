@@ -27,6 +27,9 @@ import android.view.ViewConfiguration
 import android.app.WallpaperColors
 import android.app.WallpaperManager
 import androidx.media3.common.C
+import androidx.room.withTransaction
+import com.wallpaperhub.playback.engine.slotOf
+import kotlinx.coroutines.channels.Channel
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
@@ -135,6 +138,17 @@ class VideoWallpaperService : WallpaperService() {
         }
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val playbackRepository = PlaybackRepository.getInstance(this@VideoWallpaperService)
+        // Render callbacks are ordered; never let an IO dispatcher deliver a late REQUESTED
+        // after its own confirmed frame. Database revision checks fence plan replacements.
+        private val positionWrites = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+        private var boundRevision = 0L
+        private val positionWriter = scope.launch {
+            for (write in positionWrites) {
+                try { write() }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { WallpaperDebugLog.e("engine", "position_write_failed", error) }
+            }
+        }
         private val staticImagePreloader = StaticImagePreloader(this@VideoWallpaperService)
         private var lastCommandId: String? = null
         private var pendingCommandId: String? = null
@@ -970,7 +984,7 @@ class VideoWallpaperService : WallpaperService() {
                 if (SystemPreviewPolicy.useFastPath(isPreview)) {
                     loadPreviewTarget(videoUri)
                 } else {
-                    loadQueueAndRebuild(videoUri, includeStartWhenMissing = true)
+                    loadQueueAndRebuild(videoUri, includeStartWhenMissing = true, restoreCursor = true)
                 }
             }
         }
@@ -1051,6 +1065,7 @@ class VideoWallpaperService : WallpaperService() {
 
         override fun onDestroy() {
             engineDestroyed = true
+            positionWrites.close()
             output = null
             runCatching { unregisterThermal?.invoke() }
             unregisterThermal = null
@@ -1252,9 +1267,10 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         private fun loadQueueAndRebuild(
-            startUri: Uri,
+            requestedUri: Uri,
             includeStartWhenMissing: Boolean,
-            forceRestart: Boolean = false
+            forceRestart: Boolean = false,
+            restoreCursor: Boolean = false,
         ) {
             val loadId = WallpaperDebugLog.nextId("queueLoad")
             val requestedAt = SystemClock.elapsedRealtime()
@@ -1263,7 +1279,7 @@ class VideoWallpaperService : WallpaperService() {
                 "queue_load_requested",
                 "engine" to engineId,
                 "load" to loadId,
-                "start" to WallpaperDebugLog.uri(startUri),
+                "start" to WallpaperDebugLog.uri(requestedUri),
                 "includeMissing" to includeStartWhenMissing,
                 "forceRestart" to forceRestart,
                 "current" to WallpaperDebugLog.uri(currentEntryLocked()?.uri),
@@ -1274,10 +1290,16 @@ class VideoWallpaperService : WallpaperService() {
             }
             loadJob?.cancel()
             val job = scope.launch {
-                val dao = AppDatabase.getInstance(this@VideoWallpaperService).wallpaperDao()
+                val database = AppDatabase.getInstance(this@VideoWallpaperService)
+                val dao = database.wallpaperDao()
+                val (state, rows) = database.withTransaction {
+                    playbackRepository.getPlaylistState() to dao.playlistSnapshot()
+                }
+                val startUri = if (restoreCursor && state?.currentUri != null)
+                    Uri.parse(state.currentUri) else requestedUri
                 val playlistItems = PlaybackTrace.section("queue.resolve") {
-                    dao.playlistSnapshot().map {
-                        PlaylistEntry(
+                    val byUri = rows.associate {
+                        it.uri to PlaylistEntry(
                             uri = Uri.parse(it.uri),
                             type = it.type,
                             width = it.width,
@@ -1290,6 +1312,7 @@ class VideoWallpaperService : WallpaperService() {
                             cropRevision = it.cropRevision,
                         )
                     }
+                    (state?.queue ?: rows.map { it.uri }).mapNotNull { byUri[it] }
                 }
                 val startEntityDb = dao.findByUri(startUri.toString())
                 val startType = startEntityDb?.type ?: inferWallpaperType(startUri)
@@ -1323,11 +1346,15 @@ class VideoWallpaperService : WallpaperService() {
                     "elapsedMs" to SystemClock.elapsedRealtime() - requestedAt,
                 )
 
+                val newUris = queue.map { it.uri.toString() }
+                val slot = newUris.slotOf(startUri.toString(), state?.currentIndex ?: -1).coerceAtLeast(0)
                 scope.launch {
-                    staticImagePreloader.preloadWindow(
-                        queue.map { StaticImagePreloader.PreloadEntry(it.uri.toString(), it.type, it.width, it.height) },
-                        queue.indexOfFirst { it.uri == startUri }.coerceAtLeast(0),
-                    )
+                    // Materialize only the three nearby preload descriptors, never L media objects.
+                    val window = listOf(-1, 0, 1).map { delta ->
+                        val it = queue[(slot + delta + queue.size) % queue.size]
+                        StaticImagePreloader.PreloadEntry(it.uri.toString(), it.type, it.width, it.height)
+                    }
+                    staticImagePreloader.preloadWindow(window, 1)
                 }
 
                 renderHandler.post {
@@ -1343,7 +1370,9 @@ class VideoWallpaperService : WallpaperService() {
                     }
                     val previousEntry = currentEntryLocked()
                     val previousUri = previousEntry?.uri
-                    val newUris = queue.map { it.uri.toString() }
+                    if (engineDestroyed || (state?.revision ?: 0L) < lastPlaylistRevision) return@post
+                    boundRevision = state?.revision ?: 0L
+                    if (pendingCommandId != null) pendingCommandRevision = boundRevision
 
                     playlistQueue = queue.ifEmpty { listOf(startEntry) }
                     val force = isForceRestartPending
@@ -1366,6 +1395,7 @@ class VideoWallpaperService : WallpaperService() {
                         initialQueue = newUris,
                         mode = settings.playbackMode.toQueueMode(),
                         currentUri = startUri.toString(),
+                        position = slot,
                     ).also { queueController = it }
                     controller.setMode(settings.playbackMode.toQueueMode())
                     if (force) {
@@ -1375,11 +1405,12 @@ class VideoWallpaperService : WallpaperService() {
                             newQueue = newUris,
                             currentUri = startUri.toString(),
                             resetHistory = previousUri == null || previousUri.toString() !in newUris,
+                            position = slot,
                         )
                     }
                     currentIndex = controller.index().coerceAtLeast(0)
                     consecutiveFailures = 0
-                    rebuildRoundQueueUI(startUri)
+                    rebuildRoundQueueUI(playlistQueue[currentIndex].uri)
                     if (shouldRestart || renderer?.currentSource == null) {
                         rebuildPlayerLocked(
                             playlistQueue[currentIndex]
@@ -1567,7 +1598,16 @@ class VideoWallpaperService : WallpaperService() {
                                 "target" to WallpaperDebugLog.uri(entry.uri),
                                 "elapsedMs" to SystemClock.elapsedRealtime() - switchStartedAt,
                             )
-                            if (!isPreview) advanceToNextLocked()
+                            pendingFrameUri = null
+                            if (commandId != null) {
+                                failPlaybackCommandIfPresent(commandId, "media_unavailable", "图片不可读取，请检查文件或授权")
+                                pendingCommandId = null
+                            } else if (!isPreview && consecutiveFailures < playlistQueue.size && outputReady()) {
+                                // Bounded escape; bypass gesture debounce without recursively advancing.
+                                renderHandler.postDelayed({
+                                    if (currentGen == playGeneration && outputReady()) advanceToNextLocked()
+                                }, 550L)
+                            }
                             return@post
                         }
                         consecutiveFailures = 0
@@ -1684,7 +1724,11 @@ class VideoWallpaperService : WallpaperService() {
             currentRenderer.awaitFirstFrame(
                 source = source,
                 requestId = requestId,
-                listener = {
+                listener = confirmed@{
+                    if (engineDestroyed || currentRenderer !== renderer || !outputReady() ||
+                        currentEntryLocked()?.uri != entry.uri || pendingFrameUri != entry.uri.toString()
+                    ) return@confirmed
+                    consecutiveFailures = 0
                     WallpaperDebugLog.i(
                         "engine",
                         "first_frame_confirmation_visible",
@@ -1819,12 +1863,14 @@ class VideoWallpaperService : WallpaperService() {
             pendingFrameUri = null
             val orderedQueue = queueController?.orderedQueue()
                 ?: playlistQueue.map { it.uri.toString() }
-            val runtimeIndex = orderedQueue.indexOf(entry.uri.toString()).takeIf { it >= 0 } ?: 0
-            scope.launch {
+            val runtimeIndex = orderedQueue.slotOf(entry.uri.toString(), currentIndex)
+            val revision = boundRevision
+            positionWrites.trySend {
                 playbackRepository.markRuntimeApplied(
                     uri = entry.uri.toString(),
                     currentIndex = runtimeIndex,
-                    nextPreviewUri = orderedQueue.getOrNull(1),
+                    nextPreviewUri = orderedQueue.getOrNull((runtimeIndex + 1) % orderedQueue.size),
+                    expectedRevision = revision,
                 )
             }
             renderHandler.post { scheduleRotateLocked() }
@@ -1855,7 +1901,7 @@ class VideoWallpaperService : WallpaperService() {
                 "index" to appliedIndex,
                 "revision" to appliedRevision,
             )
-            scope.launch {
+            positionWrites.trySend {
                 playbackRepository.markApplied(
                     commandId,
                     entry.uri.toString(),
@@ -2052,9 +2098,7 @@ class VideoWallpaperService : WallpaperService() {
                         renderer?.draw()
                     }
                 }
-                if (currentEntryLocked()?.type == WallpaperType.VIDEO) {
-                    (renderer?.currentSource as? GLVideoRenderer.VideoDecoderRenderSource)?.resume()
-                }
+                if (currentEntryLocked()?.type == WallpaperType.VIDEO) resumeVideoSourcesLocked()
                 scheduleRotateLocked()
                 return
             }
@@ -2381,12 +2425,14 @@ class VideoWallpaperService : WallpaperService() {
             if (queue.isEmpty()) return
             val orderedQueue = queueController?.orderedQueue()
                 ?: queue.map { it.uri.toString() }
-            val runtimeIndex = orderedQueue.indexOf(startUri.toString()).takeIf { it >= 0 } ?: 0
-            scope.launch {
+            val runtimeIndex = orderedQueue.slotOf(startUri.toString(), currentIndex)
+            val revision = boundRevision
+            positionWrites.trySend {
                 playbackRepository.updateRequestedPosition(
                     currentUri = startUri.toString(),
                     currentIndex = runtimeIndex,
-                    nextPreviewUri = orderedQueue.getOrNull(1),
+                    nextPreviewUri = orderedQueue.getOrNull((runtimeIndex + 1) % orderedQueue.size),
+                    expectedRevision = revision,
                 )
             }
         }
@@ -2394,7 +2440,7 @@ class VideoWallpaperService : WallpaperService() {
 
     private fun VideoWallpaperSettings.PlaybackMode.toQueueMode(): QueuePlaybackMode = when (this) {
         VideoWallpaperSettings.PlaybackMode.SEQUENTIAL -> QueuePlaybackMode.SEQUENTIAL
-        VideoWallpaperSettings.PlaybackMode.RANDOM -> QueuePlaybackMode.SHUFFLE
+        VideoWallpaperSettings.PlaybackMode.RANDOM -> QueuePlaybackMode.RANDOM
         VideoWallpaperSettings.PlaybackMode.SHUFFLE -> QueuePlaybackMode.SHUFFLE
     }
 

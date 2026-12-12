@@ -157,7 +157,7 @@ internal fun CarouselRail(
                     .absoluteValue
                     .coerceIn(0f, 1f)
                 val center = pageOffset < 0.08f
-                val isActive = center && (entity.uri == appliedUri || entity.uri == desiredUri)
+                val isActive = center && queueIndex == resolvedFocusedIndex && entity.uri == appliedUri
 
                 Surface(
                     onClick = { onOpen(entity) },
@@ -279,7 +279,7 @@ internal fun CarouselRail(
                 onClick = { onApply(selected) },
                 modifier = Modifier.weight(1.55f).height(48.dp),
             ) {
-                Text(if (selected.uri == appliedUri) "重新开始" else "从此项开始", maxLines = 1)
+                Text(if (selectedIndex == resolvedFocusedIndex && selected.uri == appliedUri) "重新开始" else "从此项开始", maxLines = 1)
             }
             OutlinedButton(
                 onClick = {

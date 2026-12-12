@@ -69,3 +69,11 @@ data class PlaylistStateRecord(
 
 const val ACTIVE_SESSION_ID = "active"
 const val MAIN_PLAYLIST_ID = "main"
+
+/** A bounded block of ordinal references into the unique playlistOrder projection. */
+@Entity(tableName = "playlist_blocks")
+data class PlaylistBlock(
+    @androidx.room.PrimaryKey val ordinal: Int,
+    val revision: Long,
+    val payload: ByteArray,
+)

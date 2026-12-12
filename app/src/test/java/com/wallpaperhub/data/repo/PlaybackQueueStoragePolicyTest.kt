@@ -28,4 +28,20 @@ class PlaybackQueueStoragePolicyTest {
             PlaybackQueueStoragePolicy.fingerprint(queue.reversed()),
         )
     }
+
+    @Test fun normalizedReferencesAreBoundedAndRevisionChecked() {
+        val media = List(10000) { "file:/sample/$it" }
+        val slots = List(100000) { media[it % media.size] }
+        val digest = PlaybackQueueStoragePolicy.fingerprint(slots)
+        val blocks = PlaybackQueueStoragePolicy.encode(slots, 433)
+        assertEquals(49, blocks.size)
+        assertEquals(400000, blocks.sumOf { it.payload.size })
+        assertEquals(true, blocks.all { it.payload.size <= 8192 })
+        assertEquals(slots, PlaybackQueueStoragePolicy.expand(media, 433, digest, blocks))
+        assertEquals(media, PlaybackQueueStoragePolicy.expand(media, 434, digest, blocks))
+        assertEquals(media, PlaybackQueueStoragePolicy.expand(media, 433, digest, blocks.drop(1)))
+        assertEquals(media, PlaybackQueueStoragePolicy.expand(media, 433, "bad hash", blocks))
+        assertEquals(media, PlaybackQueueStoragePolicy.expand(media, 432, "", emptyList()))
+        assertEquals(emptyList<Any>(), PlaybackQueueStoragePolicy.encode(media, 437))
+    }
 }

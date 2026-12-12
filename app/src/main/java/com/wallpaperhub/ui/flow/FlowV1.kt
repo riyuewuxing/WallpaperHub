@@ -91,8 +91,9 @@ fun FlowV1(
         session.nextPreviewUri?.let { uri -> queue.firstOrNull { it.uri == uri } }
     }
 
-    val observedAppliedIndex = remember(queue, session.appliedUri) {
-        queue.indexOfFirst { it.uri == session.appliedUri }
+    val observedAppliedIndex = remember(queue, session.appliedUri, session.currentIndex) {
+        session.currentIndex.takeIf { queue.getOrNull(it)?.uri == session.appliedUri }
+            ?: queue.indexOfFirst { it.uri == session.appliedUri }
     }
     val observedDesiredIndex = remember(queue, session.desiredUri) {
         queue.indexOfFirst { it.uri == session.desiredUri }
@@ -229,6 +230,7 @@ fun FlowV1(
             canClear = queue.isNotEmpty(),
             onDismiss = { settingsOpen = false },
             onPlan = applyPlan,
+            onWeight = vm::configureShuffle,
             onPower = { VideoWallpaperSettings.updatePowerVideo(context, it) },
             onInterval = vm::updateRotateInterval,
             onTransitionType = vm::updateTransitionType,
@@ -332,6 +334,7 @@ private fun PlaybackSettingsSheet(
     canClear: Boolean,
     onDismiss: () -> Unit,
     onPlan: (VideoWallpaperSettings.PlaybackMode, Boolean?) -> Unit,
+    onWeight: (Boolean, Int) -> Unit,
     onPower: (Boolean) -> Unit,
     onInterval: (Int) -> Unit,
     onTransitionType: (String) -> Unit,
@@ -382,6 +385,25 @@ private fun PlaybackSettingsSheet(
                             label = { Text(choice.label) },
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                }
+            }
+
+            if (settings.playbackMode == VideoWallpaperSettings.PlaybackMode.SHUFFLE) {
+                PreferenceSwitch(
+                    title = "收藏优先（加权洗牌）",
+                    description = "只对轮播队列生效。每轮普通壁纸 1 次、收藏按倍数播放，尽量隔开；次数占比不等于时长占比。修改只调整未播放部分。",
+                    checked = settings.favoriteShuffle,
+                    onChange = { onWeight(it, settings.favoriteWeight) },
+                )
+                if (settings.favoriteShuffle) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("每轮收藏次数", Modifier.weight(1f))
+                        TextButton(onClick = { onWeight(true, settings.favoriteWeight - 1) },
+                            enabled = settings.favoriteWeight > 1) { Text("减少") }
+                        Text(settings.favoriteWeight.toString() + "×", fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { onWeight(true, settings.favoriteWeight + 1) },
+                            enabled = settings.favoriteWeight < 10) { Text("增加") }
                     }
                 }
             }
@@ -487,7 +509,7 @@ private fun SettingsSection(title: String, content: @Composable () -> Unit) {
 
 private fun modeSummary(settings: VideoWallpaperSettings.Settings): String = when (settings.playbackMode) {
     VideoWallpaperSettings.PlaybackMode.SEQUENTIAL -> if (settings.sequentialReversed) "逆序" else "顺序"
-    VideoWallpaperSettings.PlaybackMode.SHUFFLE -> "洗牌"
+    VideoWallpaperSettings.PlaybackMode.SHUFFLE -> if (settings.favoriteShuffle && settings.favoriteWeight > 1) "收藏 " + settings.favoriteWeight + "×" else "洗牌"
     VideoWallpaperSettings.PlaybackMode.RANDOM -> "随机"
 }
 

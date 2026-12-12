@@ -76,7 +76,30 @@ interface WallpaperDao {
     suspend fun findByUri(uri: String): WallpaperEntity?
 
     @Query("SELECT * FROM wallpapers WHERE uri IN (:uris)")
-    suspend fun findByUris(uris: List<String>): List<WallpaperEntity>
+    suspend fun findByUriBatch(uris: List<String>): List<WallpaperEntity>
+
+    suspend fun findByUris(uris: List<String>): List<WallpaperEntity> =
+        uris.distinct().chunked(800).flatMap { findByUriBatch(it) }
+
+    @Query("UPDATE wallpapers SET isFavorite = NOT isFavorite WHERE id IN (:ids)")
+    suspend fun flipFavoriteBatch(ids: List<String>)
+
+    @Query("UPDATE wallpapers SET inPlaylist = :active, playlistOrder = :position WHERE id = :id")
+    suspend fun setOrder(id: String, active: Boolean, position: Long)
+
+    @Query("UPDATE wallpapers SET inPlaylist = 0, playlistOrder = 0, playlistBaseOrder = 0 WHERE inPlaylist = 1")
+    suspend fun clearMembership()
+
+    @Query("UPDATE wallpapers SET groupTag = :tag WHERE id IN (:ids)")
+    suspend fun assignGroup(ids: List<String>, tag: String?)
+
+    @Query("UPDATE wallpapers SET name = :name WHERE id = :id")
+    suspend fun renameOnly(id: String, name: String)
+
+    @Query("UPDATE wallpapers SET cropScale=:scale, cropOffsetX=:x, cropOffsetY=:y, " +
+        "cropScaleMode=:mode, cropRevision=cropRevision+1 WHERE id=:id")
+    suspend fun updateTransform(id: String, scale: Float, x: Float, y: Float, mode: String)
+
 
     @Query("SELECT uri FROM wallpapers")
     suspend fun allUris(): List<String>
@@ -97,7 +120,10 @@ interface WallpaperDao {
     suspend fun deleteById(id: String)
 
     @Query("DELETE FROM wallpapers WHERE id IN (:ids)")
-    suspend fun deleteByIds(ids: List<String>): Int
+    suspend fun deleteIdBatch(ids: List<String>): Int
+
+    suspend fun deleteByIds(ids: List<String>): Int =
+        ids.chunked(800).sumOf { deleteIdBatch(it) }
 
     @Query("SELECT COUNT(*) FROM wallpapers")
     suspend fun count(): Int

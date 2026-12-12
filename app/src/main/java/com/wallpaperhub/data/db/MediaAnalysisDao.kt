@@ -55,7 +55,10 @@ interface MediaAnalysisDao {
     fun observeLowQuality(maxScore: Int): Flow<List<MediaAnalysisEntity>>
 
     @Query("DELETE FROM media_analysis WHERE wallpaperId IN (:wallpaperIds)")
-    suspend fun deleteByWallpaperIds(wallpaperIds: List<String>): Int
+    suspend fun deleteWallpaperBatch(wallpaperIds: List<String>): Int
+
+    suspend fun deleteByWallpaperIds(wallpaperIds: List<String>): Int =
+        wallpaperIds.chunked(800).sumOf { deleteWallpaperBatch(it) }
 
     @Query("DELETE FROM media_analysis")
     suspend fun clearAll(): Int

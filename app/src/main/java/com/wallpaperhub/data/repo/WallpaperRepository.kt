@@ -23,6 +23,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -61,7 +63,14 @@ class WallpaperRepository(
 
     fun observeFavorites(): Flow<List<WallpaperEntity>> = dao.observeFavorites()
 
-    fun observePlaylist(): Flow<List<WallpaperEntity>> = dao.observePlaylist()
+    fun observePlaylist(): Flow<List<WallpaperEntity>> = combine(
+        dao.observePlaylist(), PlaybackRepository.getInstance(context).observePlaylistState(),
+    ) { rows, plan ->
+        if (plan == null) rows else {
+            val entities = rows.associateBy { it.uri }
+            plan.queue.mapNotNull { entities[it] }
+        }
+    }.flowOn(Dispatchers.Default)
 
     suspend fun playlistSnapshot(): List<WallpaperEntity> = dao.playlistSnapshot()
 
@@ -100,15 +109,7 @@ class WallpaperRepository(
         offsetY: Float,
         scaleMode: MediaScaleMode,
     ) = withContext(Dispatchers.IO) {
-        dao.update(
-            entity.copy(
-                cropScale = scale,
-                cropOffsetX = offsetX,
-                cropOffsetY = offsetY,
-                cropScaleMode = scaleMode.persistedValue,
-                cropRevision = entity.cropRevision + 1L,
-            )
-        )
+        dao.updateTransform(entity.id, scale, offsetX, offsetY, scaleMode.persistedValue)
     }
 
     /** Repair/publish the current plan after storage-level URI or file reconciliation. */
@@ -718,12 +719,13 @@ class WallpaperRepository(
         }
     }
 
-    suspend fun toggleFavorite(entity: WallpaperEntity) = withContext(Dispatchers.IO) {
-        dao.update(entity.copy(isFavorite = !entity.isFavorite))
-    }
+    suspend fun toggleFavorite(entity: WallpaperEntity) = toggleFavorites(listOf(entity))
+
+    suspend fun toggleFavorites(items: List<WallpaperEntity>) =
+        PlaybackOrderCoordinator.flipFavorites(context, items.map { it.id }.distinct())
 
     suspend fun rename(entity: WallpaperEntity, newName: String) = withContext(Dispatchers.IO) {
-        dao.update(entity.copy(name = newName))
+        dao.renameOnly(entity.id, newName)
     }
 
     suspend fun count(): Int = withContext(Dispatchers.IO) { dao.count() }

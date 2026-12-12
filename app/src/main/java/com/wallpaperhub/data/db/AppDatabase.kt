@@ -16,9 +16,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaybackCommandEntity::class,
         PlaybackSessionEntity::class,
         PlaylistStateEntity::class,
+        PlaylistBlock::class,
         MediaAnalysisEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = false,
 )
 @TypeConverters(Converters::class)
@@ -155,6 +156,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // v13 queues have one position per row. No blocks means exactly that layout.
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS playlist_blocks (" +
+                    "ordinal INTEGER NOT NULL PRIMARY KEY, revision INTEGER NOT NULL, payload BLOB NOT NULL)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -175,6 +184,7 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_10_11,
                         MIGRATION_11_12,
                         MIGRATION_12_13,
+                        MIGRATION_13_14,
                     )
                     .build()
                     .also { INSTANCE = it }

@@ -5,6 +5,7 @@ import com.wallpaperhub.playback.model.PlaybackPhase
 internal object CarouselRailPolicy {
     fun initialPage(queueUris: List<String>, appliedUri: String?, storedIndex: Int): Int {
         if (queueUris.isEmpty()) return 0
+        if (appliedUri != null && queueUris.getOrNull(storedIndex) == appliedUri) return storedIndex
         val appliedIndex = queueUris.indexOf(appliedUri)
         return when {
             appliedIndex >= 0 -> appliedIndex

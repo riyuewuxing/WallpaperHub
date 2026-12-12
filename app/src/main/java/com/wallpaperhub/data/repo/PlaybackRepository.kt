@@ -20,7 +20,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import com.wallpaperhub.playback.engine.slotOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -43,10 +45,12 @@ class PlaybackRepository private constructor(
 
     fun observeSession(): Flow<PlaybackSession> = dao.observeSession().map { it.toModel() }
 
-    fun observePlaylistState(): Flow<PlaylistStateSnapshot?> = combine(
-        dao.observePlaylistState(),
-        wallpaperDao.observePlaylistUris(),
-    ) { state, queue -> state?.toSnapshot(queue) }
+    /** Observe plan replacements, not every cursor update. Read metadata and slots atomically. */
+    fun observePlaylistState(): Flow<PlaylistStateSnapshot?> = dao.observePlaylistState()
+        .map { it?.revision }
+        .distinctUntilChanged()
+        .map { getPlaylistState() }
+        .flowOn(Dispatchers.IO)
 
     fun observeLatestCommand(): Flow<PlaybackCommand?> = dao.observeLatestCommand().map { entity ->
         entity?.let {
@@ -64,10 +68,30 @@ class PlaybackRepository private constructor(
 
     suspend fun getSession(): PlaybackSession = dao.getSession().toModel()
 
-    suspend fun getPlaylistState(): PlaylistStateSnapshot? {
-        val state = dao.getPlaylistState() ?: return null
-        return state.toSnapshot(wallpaperDao.playlistUriSnapshot())
+    private data class CachedPlan(val revision: Long, val hash: String, val slots: List<String>)
+    @Volatile private var cached: CachedPlan? = null
+
+    private suspend fun physicalQueue(): List<String> = physicalQueue(dao.getPlaylistState())
+
+    private suspend fun physicalQueue(state: PlaylistStateRecord?): List<String> {
+        if (state == null) return wallpaperDao.playlistUriSnapshot()
+        cached?.takeIf { it.revision == state.revision && it.hash == state.queueFingerprint }
+            ?.let { return it.slots }
+        val slots = PlaybackQueueStoragePolicy.expand(
+            wallpaperDao.playlistUriSnapshot(), state.revision, state.queueFingerprint, dao.getBlocks(),
+        )
+        cached = CachedPlan(state.revision, state.queueFingerprint, slots)
+        return slots
     }
+
+    suspend fun getPlaylistState(): PlaylistStateSnapshot? =
+        AppDatabase.getInstance(context).withTransaction {
+            val state = dao.getPlaylistState() ?: return@withTransaction null
+            state.toSnapshot(physicalQueue(state))
+        }
+
+    private fun List<String>.successor(index: Int): String? =
+        if (index in indices) get((index + 1) % size) else null
 
     suspend fun latestCommand(): PlaybackCommand? = dao.latestCommand()?.let {
         PlaybackCommand(
@@ -418,8 +442,8 @@ class PlaybackRepository private constructor(
                 return@withTransaction
             }
 
-            val physicalQueue = wallpaperDao.playlistUriSnapshot()
-            val physicalIndex = physicalQueue.indexOf(uri).takeIf { it >= 0 } ?: currentIndex
+            val physicalQueue = physicalQueue()
+            val physicalIndex = physicalQueue.slotOf(uri, currentIndex)
             dao.upsertSession(
                 current.copy(
                     desiredUri = uri,
@@ -428,8 +452,7 @@ class PlaybackRepository private constructor(
                     phase = PlaybackPhase.APPLIED,
                     queueRevision = queueRevision,
                     currentIndex = physicalIndex,
-                    // Traversal policy will publish the correct next after observing this visible URI.
-                    nextPreviewUri = null,
+                    nextPreviewUri = physicalQueue.successor(physicalIndex),
                     errorCode = null,
                     errorMessage = null,
                     updatedAt = System.currentTimeMillis(),
@@ -462,6 +485,7 @@ class PlaybackRepository private constructor(
         currentUri: String,
         currentIndex: Int,
         nextPreviewUri: String? = null,
+        expectedRevision: Long? = null,
     ) {
         val db = AppDatabase.getInstance(context)
         db.withTransaction {
@@ -486,8 +510,9 @@ class PlaybackRepository private constructor(
                 return@withTransaction
             }
             val revision = dao.getPlaylistState()?.revision ?: current.queueRevision
-            val physicalQueue = wallpaperDao.playlistUriSnapshot()
-            val physicalIndex = physicalQueue.indexOf(currentUri).takeIf { it >= 0 } ?: currentIndex
+            if (expectedRevision != null && expectedRevision != revision) return@withTransaction
+            val physicalQueue = physicalQueue()
+            val physicalIndex = physicalQueue.slotOf(currentUri, currentIndex)
             val physicalNext = physicalQueue.takeIf { it.size > 1 && physicalIndex in it.indices }
                 ?.get((physicalIndex + 1) % physicalQueue.size)
                 ?: nextPreviewUri?.takeIf { it != currentUri }
@@ -518,6 +543,7 @@ class PlaybackRepository private constructor(
         uri: String,
         currentIndex: Int,
         nextPreviewUri: String? = null,
+        expectedRevision: Long? = null,
     ) {
         val db = AppDatabase.getInstance(context)
         db.withTransaction {
@@ -536,8 +562,9 @@ class PlaybackRepository private constructor(
             }
             val stable = dao.getPlaylistState()
             val revision = stable?.revision ?: current.queueRevision
-            val physicalQueue = wallpaperDao.playlistUriSnapshot()
-            val physicalIndex = physicalQueue.indexOf(uri).takeIf { it >= 0 } ?: currentIndex
+            if (expectedRevision != null && expectedRevision != revision) return@withTransaction
+            val physicalQueue = physicalQueue(stable)
+            val physicalIndex = physicalQueue.slotOf(uri, currentIndex)
             dao.upsertSession(
                 current.copy(
                     desiredUri = uri,
@@ -545,8 +572,7 @@ class PlaybackRepository private constructor(
                     phase = PlaybackPhase.APPLIED,
                     queueRevision = revision,
                     currentIndex = physicalIndex,
-                    // Do not publish a guessed future target here. The runtime coordinator owns it.
-                    nextPreviewUri = null,
+                    nextPreviewUri = physicalQueue.successor(physicalIndex),
                     errorCode = null,
                     errorMessage = null,
                     updatedAt = System.currentTimeMillis(),
@@ -574,7 +600,7 @@ class PlaybackRepository private constructor(
         }
     }
 
-    suspend fun syncPlaylist(queue: List<String>, currentUri: String? = null): Long {
+    suspend fun syncPlaylist(queue: List<String>, currentUri: String? = null, position: Int = -1): Long {
         val db = AppDatabase.getInstance(context)
         return db.withTransaction {
             val previous = dao.getPlaylistState()
@@ -588,7 +614,13 @@ class PlaybackRepository private constructor(
             val requestedCurrent = currentUri?.takeIf { it in queue }
             val retainedCurrent = previous?.currentUri?.takeIf { it in queue }
             val resolvedUri = requestedCurrent ?: retainedCurrent
-            val resolvedIndex = queue.indexOf(resolvedUri)
+            val resolvedIndex = queue.slotOf(resolvedUri, position)
+            if (previous?.revision != revision) {
+                dao.clearBlocks()
+                val blocks = PlaybackQueueStoragePolicy.encode(queue, revision)
+                if (blocks.isNotEmpty()) dao.putBlocks(blocks)
+                cached = null
+            }
             dao.upsertPlaylistState(
                 PlaylistStateEntity(
                     revision = revision,
@@ -610,7 +642,7 @@ class PlaybackRepository private constructor(
                     queue = emptyList(),
                     shuffleRound = emptyList(),
                     currentIndex = resolvedIndex,
-                    nextPreviewUri = session.nextPreviewUri?.takeIf { it in queue && it != resolvedUri },
+                    nextPreviewUri = queue.successor(resolvedIndex),
                     updatedAt = System.currentTimeMillis(),
                 ).toEntity()
             )
@@ -641,8 +673,8 @@ class PlaybackRepository private constructor(
             val stable = dao.getPlaylistState()
             val session = dao.getSession().toModel()
             val revision = stable?.revision ?: session.queueRevision
-            val physicalQueue = wallpaperDao.playlistUriSnapshot()
-            val physicalIndex = currentUri?.let(physicalQueue::indexOf)?.takeIf { it >= 0 } ?: currentIndex
+            val physicalQueue = physicalQueue()
+            val physicalIndex = physicalQueue.slotOf(currentUri, currentIndex)
             dao.upsertSession(
                 session.copy(
                     desiredUri = currentUri ?: session.desiredUri,
@@ -651,7 +683,7 @@ class PlaybackRepository private constructor(
                     queue = emptyList(),
                     currentIndex = physicalIndex,
                     shuffleRound = emptyList(),
-                    nextPreviewUri = nextPreviewUri?.takeIf { it != currentUri && it in physicalQueue },
+                    nextPreviewUri = physicalQueue.successor(physicalIndex) ?: nextPreviewUri,
                     updatedAt = System.currentTimeMillis(),
                 ).toEntity()
             )
@@ -706,7 +738,7 @@ class PlaybackRepository private constructor(
         revision = revision,
         queue = queue,
         currentUri = currentUri?.takeIf { it in queue },
-        currentIndex = queue.indexOf(currentUri).takeIf { it >= 0 } ?: -1,
+        currentIndex = queue.slotOf(currentUri, currentIndex),
     )
 
     private fun PlaylistStateRecord.toEntity(

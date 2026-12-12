@@ -8,6 +8,15 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface PlaybackDao {
+    @Query("DELETE FROM playlist_blocks")
+    suspend fun clearBlocks()
+
+    @Insert
+    suspend fun putBlocks(blocks: List<PlaylistBlock>)
+
+    @Query("SELECT * FROM playlist_blocks ORDER BY ordinal")
+    suspend fun getBlocks(): List<PlaylistBlock>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCommand(command: PlaybackCommandEntity)
 

@@ -14,83 +14,38 @@ class QueueController(
     private var mode: PlaybackMode,
     currentUri: String? = null,
     @Suppress("UNUSED_PARAMETER") random: Random = Random.Default,
+    position: Int = -1,
 ) {
-    private var queue: List<String> = initialQueue.distinct()
-    private var queueSet: Set<String> = queue.toHashSet()
-    private var indexByUri: Map<String, Int> = buildIndex(queue)
-    private var currentIndex: Int = resolveIndex(currentUri)
-    private val history = ArrayDeque<String>()
+    private var queue = initialQueue
+    private var currentIndex = resolveIndex(currentUri, position)
 
     fun current(): String? = queue.getOrNull(currentIndex)
+    private fun offset(step: Int) = if (queue.isEmpty()) -1 else
+        (currentIndex + step + queue.size) % queue.size
 
-    fun next(): String? {
-        if (queue.isEmpty()) return null
-        current()?.let { history.addLast(it) }
-        currentIndex = if (queue.size == 1) 0 else (currentIndex + 1) % queue.size
-        return current()
-    }
-
-    fun previous(): String? {
-        if (queue.isEmpty()) return null
-        val previousUri = history.removeLastOrNull()
-        if (previousUri != null && previousUri in queueSet) {
-            currentIndex = indexByUri[previousUri] ?: 0
-        } else {
-            currentIndex = (currentIndex - 1 + queue.size) % queue.size
-        }
-        return current()
-    }
-
-    fun peekNext(): String? {
-        if (queue.isEmpty()) return null
-        if (queue.size == 1) return queue.first()
-        return queue[(currentIndex + 1) % queue.size]
-    }
-
-    fun willCompleteShuffleRoundOnNext(): Boolean =
+    fun next(): String? { currentIndex = offset(1); return current() }
+    fun previous(): String? { currentIndex = offset(-1); return current() }
+    fun peekNext(): String? = queue.getOrNull(offset(1))
+    fun willCompleteShuffleRoundOnNext() =
         mode == PlaybackMode.SHUFFLE && queue.size > 1 && currentIndex == queue.lastIndex
-
-    fun willCompleteRandomRoundOnNext(): Boolean =
+    fun willCompleteRandomRoundOnNext() =
         mode == PlaybackMode.RANDOM && queue.size > 1 && currentIndex == queue.lastIndex
-
     fun index(): Int = currentIndex
 
-    fun setQueue(newQueue: List<String>, currentUri: String? = current(), resetHistory: Boolean = false) {
-        replaceQueue(newQueue)
-        currentIndex = resolveIndex(currentUri)
-        if (resetHistory) history.clear()
+    // No unbounded URI history: the previous position of a frozen plan is its predecessor.
+    fun setQueue(
+        newQueue: List<String>, currentUri: String? = current(), resetHistory: Boolean = false,
+        position: Int = if (resetHistory) -1 else currentIndex,
+    ) {
+        queue = newQueue
+        currentIndex = resolveIndex(currentUri, position)
     }
 
-    fun restartRound(newQueue: List<String>, currentUri: String?) {
-        replaceQueue(newQueue)
-        currentIndex = resolveIndex(currentUri)
-        history.clear()
-    }
+    fun restartRound(newQueue: List<String>, currentUri: String?) =
+        setQueue(newQueue, currentUri, resetHistory = true)
 
-    fun setMode(newMode: PlaybackMode) {
-        if (mode == newMode) return
-        mode = newMode
-        history.clear()
-    }
-
+    fun setMode(newMode: PlaybackMode) { mode = newMode }
     fun orderedQueue(): List<String> = queue
-
-    private fun replaceQueue(newQueue: List<String>) {
-        queue = newQueue.distinct()
-        queueSet = queue.toHashSet()
-        indexByUri = buildIndex(queue)
-    }
-
-    private fun resolveIndex(uri: String?): Int {
-        if (queue.isEmpty()) return -1
-        return uri?.let(indexByUri::get) ?: 0
-    }
-
-    private fun buildIndex(items: List<String>): Map<String, Int> =
-        HashMap<String, Int>(hashCapacity(items.size)).apply {
-            items.forEachIndexed { index, uri -> put(uri, index) }
-        }
-
-    private fun hashCapacity(size: Int): Int =
-        if (size < 3) 4 else (size / 0.75f).toInt() + 1
+    private fun resolveIndex(uri: String?, preferred: Int): Int =
+        if (queue.isEmpty()) -1 else queue.slotOf(uri, preferred).coerceAtLeast(0)
 }

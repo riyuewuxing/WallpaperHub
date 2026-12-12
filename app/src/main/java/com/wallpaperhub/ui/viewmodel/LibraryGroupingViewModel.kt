@@ -1,6 +1,7 @@
 package com.wallpaperhub.ui.viewmodel
 
 import android.app.Application
+import androidx.room.withTransaction
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -49,13 +50,8 @@ class LibraryGroupingViewModel(app: Application) : AndroidViewModel(app) {
         val normalized = rawTag?.trim()?.takeIf { it.isNotBlank() }?.take(48)
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                val fresh = buildList<WallpaperEntity> {
-                    for (id in wallpaperIds) {
-                        dao.findById(id)?.let(::add)
-                    }
-                }
-                if (fresh.isNotEmpty()) {
-                    dao.updateAll(fresh.map { entity -> entity.copy(groupTag = normalized) })
+                database.withTransaction {
+                    wallpaperIds.chunked(800).forEach { dao.assignGroup(it, normalized) }
                 }
             }
         }
@@ -87,7 +83,7 @@ class LibraryGroupingViewModel(app: Application) : AndroidViewModel(app) {
                 val fresh = repository.allSnapshot().filter { it.id !in beforeIds }
                 if (fresh.isNotEmpty()) {
                     val grouped = fresh.map { it.copy(groupTag = group) }
-                    dao.updateAll(grouped)
+                    database.withTransaction { grouped.map { it.id }.chunked(800).forEach { dao.assignGroup(it, group) } }
                     PlaybackOrderCoordinator.addMembers(appContext, grouped)
                 }
 
