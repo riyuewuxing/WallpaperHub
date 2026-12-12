@@ -38,17 +38,34 @@ install_pair() {
 install_pair _old
 adb shell am instrument -w -e class com.wallpaperhub.PublicFixture com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee out/fixture.log
 grep -q 'OK (1 test)' out/fixture.log
-python3 .qa/compare.py old
-adb shell am force-stop com.wallpaperhub
-install_pair .
+echo "initial=$INITIAL" | tee -a out/platform.txt
 exercise() {
   timeout 120s adb shell am instrument -w -e synthetic yes -e class "com.wallpaperhub.V2DeviceContract#$1" com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$1.log" || echo "timeout: $1" >> out/failures.txt
   grep -q 'OK (1 test)' "out/$1.log" || echo "test failed: $1" >> out/failures.txt
   adb shell am force-stop com.wallpaperhub
 }
 exercise inspectUpgrade
+mv out/inspectUpgrade.log out/inspectOld.log
+if [[ "$INITIAL" == weighted ]]; then
+  exercise weightedMixedPlan
+  mv out/weightedMixedPlan.log out/seed-weighted-on-old.log
+fi
+test ! -s out/failures.txt
+python3 .qa/compare.py old
+adb shell am force-stop com.wallpaperhub
+install_pair .
+if [[ "$INITIAL" == weighted ]]; then
+  exercise verifyInheritedWeightedPlan
+  mv out/verifyInheritedWeightedPlan.log out/verifyBeforeLaunch.log
+else
+  exercise inspectUpgrade
+fi
 python3 .qa/compare.py candidate
-exercise weightedMixedPlan
+if [[ "$INITIAL" == weighted ]]; then
+  exercise verifyInheritedWeightedPlan
+else
+  exercise weightedMixedPlan
+fi
 exercise afterProcessRestart
 adb shell am start -W -S -n com.wallpaperhub/.MainActivity
 sleep 4

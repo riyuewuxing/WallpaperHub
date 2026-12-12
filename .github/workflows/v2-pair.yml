@@ -16,6 +16,10 @@ concurrency:
 
 jobs:
   build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        initial: [sequential, weighted]
     runs-on: ubuntu-latest
     timeout-minutes: 43
     steps:
@@ -74,6 +78,7 @@ jobs:
         run: |
           mkdir -p _old/app/src/androidTest
           cp -r app/src/androidTest/* _old/app/src/androidTest/
+          cp _old/.qa/V2DeviceContract.kt _old/app/src/androidTest/java/com/wallpaperhub/
           cp .qa/V2DeviceContract.kt app/src/androidTest/java/com/wallpaperhub/
           cp gradle/wrapper/gradle-wrapper.properties _old/gradle/wrapper/
           cd _old
@@ -87,7 +92,7 @@ jobs:
           ./gradlew  :app:assembleDebug :app:assembleDebugAndroidTest --max-workers=2 --stacktrace --no-configuration-cache --continue
 
       - name: Exercise ephemeral public image
-        run: timeout 2100s bash .qa/pair.sh
+        run: INITIAL=${{ matrix.initial }} timeout 2100s bash .qa/pair.sh
       - name: Record identity
         if: always()
         run: |
@@ -98,6 +103,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pair-evidence
+          name: pair-evidence-${{ matrix.initial }}
           path: out
           retention-days: 14

@@ -84,6 +84,30 @@ class V2DeviceContract {
         delay(200)
     }
 
+    @Test fun verifyInheritedWeightedPlan() = runBlocking {
+        guard()
+        assertEquals(15, room.openHelper.readableDatabase.version)
+        coordinator.reconcile(context)
+        val prefs = context.getSharedPreferences("fixture",0)
+        val p = plans.getPlaylistState()!!
+        assertEquals(prefs.getString("plan",""),p.queue.joinToString("\n"))
+        assertEquals(prefs.getInt("idx",-1),p.currentIndex)
+        assertEquals(prefs.getLong("rev",-1),p.revision)
+        assertEquals(12,p.queue.size)
+        assertEquals(8,p.queue.distinct().size)
+        val flags = VideoWallpaperSettings.read(context)
+        assertTrue(flags.favoriteShuffle && flags.allowPowerVideo)
+        assertEquals(3,flags.favoriteWeight)
+        val rules = room.mixes().rules()!!
+        assertTrue(rules.weighted)
+        assertEquals(3,rules.weight)
+        assertEquals(VideoWallpaperSettings.PlaybackMode.SHUFFLE.value,rules.mode)
+        assertEquals(1.25f,dao.findById("fixture-2")!!.cropScale,0f)
+        assertEquals(40,dao.allSnapshot().count { it.groupTag=="Test Group" && File(Uri.parse(it.uri).path!!).length()>0 })
+        android.util.Log.i("WPH_TRACE","inherited revision="+p.revision+" cursor="+p.currentIndex+" slots="+p.queue.size)
+        Unit
+    }
+
     @Test fun afterProcessRestart() = runBlocking {
         guard()
         val prefs = context.getSharedPreferences("fixture", 0)
