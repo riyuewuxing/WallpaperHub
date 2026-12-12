@@ -30,7 +30,7 @@ class V2DeviceContract {
 
     @Test fun inspectUpgrade() = runBlocking {
         guard()
-        assertEquals(14, room.openHelper.readableDatabase.version)
+        assertEquals(15, room.openHelper.readableDatabase.version)
         val members = dao.canonicalPlaylistSnapshot()
         assertEquals(8, members.size)
         assertEquals(2, members.count { it.isFavorite })

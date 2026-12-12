@@ -17,8 +17,8 @@ android {
         applicationId = "com.wallpaperhub"
         minSdk = 24                       // Android 7.0，覆盖 ~98% 设备
         targetSdk = 35                    // Android 15，满足 Play / 国内商店最新要求
-        versionCode = 9
-        versionName = "2.0.0-rc1"
+        versionCode = 10
+        versionName = "2.0.0-rc2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

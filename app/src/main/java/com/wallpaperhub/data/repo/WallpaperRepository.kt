@@ -26,6 +26,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,14 +70,27 @@ class WallpaperRepository(
 
     fun observeFavorites(): Flow<List<WallpaperEntity>> = dao.observeFavorites()
 
-    fun observePlaylist(): Flow<List<WallpaperEntity>> = combine(
-        dao.observePlaylist(), PlaybackRepository.getInstance(context).observePlaylistState(),
-    ) { rows, plan ->
-        if (plan == null) rows else {
-            val entities = rows.associateBy { it.uri }
-            plan.queue.mapNotNull { entities[it] }
-        }
-    }.flowOn(Dispatchers.Default)
+    /**
+     * Invalidation signals are not data. Combining separately-timed lists could briefly show
+     * e.g. an old weighted round with new membership, losing slots. Pin both to one snapshot.
+     * Keep the resolved occurrence array immutable and project only references to unique rows.
+     */
+    fun observePlaylist(): Flow<List<WallpaperEntity>> {
+        val db = AppDatabase.getInstance(context)
+        val playback = PlaybackRepository.getInstance(context)
+        val revisions = db.playbackDao().observePlaylistState().map { it?.revision }.distinctUntilChanged()
+        return combine(dao.observeAllInvalidationSignal(), revisions) { _, _ -> Unit }
+            .conflate()
+            .map {
+                val (members, plan) = db.withTransaction {
+                    dao.playlistSnapshot() to playback.getPlaylistState()
+                }
+                if (plan == null) members else {
+                    val byUri = members.associateBy { it.uri }
+                    plan.queue.mapNotNull { uri -> byUri[uri] }
+                }
+            }.flowOn(Dispatchers.Default)
+    }
 
     suspend fun playlistSnapshot(): List<WallpaperEntity> = dao.playlistSnapshot()
 

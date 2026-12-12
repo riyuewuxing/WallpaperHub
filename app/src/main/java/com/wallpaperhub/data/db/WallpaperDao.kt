@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.retryWhen
 /** Only these columns can change while updating a queue; never rewrite a stale media row. */
 data class OrderPatch(val id: String, val inPlaylist: Boolean, val playlistOrder: Long)
 
+data class PlaylistUri(val id: String, val uri: String, val playlistOrder: Long)
+
 /** Wallpaper table DAO. */
 @Dao
 interface WallpaperDao {
@@ -44,9 +46,19 @@ interface WallpaperDao {
     @Query("SELECT * FROM wallpapers ORDER BY addedAt DESC, id DESC LIMIT :limit OFFSET :offset")
     suspend fun allPage(limit: Int, offset: Int): List<WallpaperEntity>
 
+    @Query("SELECT * FROM wallpapers WHERE addedAt = :point AND id < :id ORDER BY addedAt DESC, id DESC LIMIT :limit")
+    suspend fun allTied(point: Long, id: String, limit: Int): List<WallpaperEntity>
+
+    @Query("SELECT * FROM wallpapers WHERE addedAt < :point ORDER BY addedAt DESC, id DESC LIMIT :limit")
+    suspend fun allBeyond(point: Long, limit: Int): List<WallpaperEntity>
+
     @Transaction
     suspend fun allSnapshot(): List<WallpaperEntity> =
-        WallpaperPageReader.readAll { limit, offset -> allPage(limit, offset) }
+        WallpaperPageReader.seek(
+            first = { allPage(it, 0) },
+            tied = { last, n -> allTied(last.addedAt, last.id, n) },
+            beyond = { last, n -> allBeyond(last.addedAt, n) },
+        )
 
     @Query("SELECT * FROM wallpapers WHERE type = :type ORDER BY addedAt DESC, id DESC")
     fun observeByType(type: WallpaperType): Flow<List<WallpaperEntity>>
@@ -64,12 +76,45 @@ interface WallpaperDao {
     @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 ORDER BY playlistOrder ASC, id ASC LIMIT :limit OFFSET :offset")
     suspend fun playlistPage(limit: Int, offset: Int): List<WallpaperEntity>
 
+    @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 AND playlistOrder = :point AND id > :id ORDER BY playlistOrder ASC, id ASC LIMIT :limit")
+    suspend fun playlistTied(point: Long, id: String, limit: Int): List<WallpaperEntity>
+
+    @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 AND playlistOrder > :point ORDER BY playlistOrder ASC, id ASC LIMIT :limit")
+    suspend fun playlistBeyond(point: Long, limit: Int): List<WallpaperEntity>
+
     @Transaction
     suspend fun playlistSnapshot(): List<WallpaperEntity> =
-        WallpaperPageReader.readAll { limit, offset -> playlistPage(limit, offset) }
+        WallpaperPageReader.seek(
+            first = { playlistPage(it, 0) },
+            tied = { last, n -> playlistTied(last.playlistOrder, last.id, n) },
+            beyond = { last, n -> playlistBeyond(last.playlistOrder, n) },
+        )
 
-    @Query("SELECT uri FROM wallpapers WHERE inPlaylist = 1 ORDER BY playlistOrder ASC, id ASC")
-    suspend fun playlistUriSnapshot(): List<String>
+    @Query("SELECT id, uri, playlistOrder FROM wallpapers WHERE inPlaylist=1 ORDER BY playlistOrder,id LIMIT :n")
+    suspend fun firstUris(n: Int): List<PlaylistUri>
+
+    @Query("SELECT id, uri, playlistOrder FROM wallpapers WHERE inPlaylist=1 AND playlistOrder=:k AND id>:id ORDER BY playlistOrder,id LIMIT :n")
+    suspend fun tiedUris(k: Long, id: String, n: Int): List<PlaylistUri>
+
+    @Query("SELECT id, uri, playlistOrder FROM wallpapers WHERE inPlaylist=1 AND playlistOrder>:k ORDER BY playlistOrder,id LIMIT :n")
+    suspend fun laterUris(k: Long, n: Int): List<PlaylistUri>
+
+    @Transaction
+    suspend fun playlistUriSnapshot(): List<String> = WallpaperPageReader.seek(
+        first = { firstUris(it) },
+        tied = { last, n -> tiedUris(last.playlistOrder, last.id, n) },
+        beyond = { last, n -> laterUris(last.playlistOrder, n) },
+    ).map { it.uri }
+
+    @Query("SELECT id FROM wallpapers WHERE inPlaylist=1")
+    suspend fun activeIds(): List<String>
+
+    @Query("SELECT * FROM wallpapers WHERE id IN (:ids)")
+    suspend fun findByIdBatch(ids: List<String>): List<WallpaperEntity>
+
+    @Transaction
+    suspend fun findByIds(ids: List<String>): List<WallpaperEntity> =
+        ids.distinct().chunked(256).flatMap { findByIdBatch(it) }
 
     /**
      * Canonical membership order is always import time newest -> oldest. playlistOrder is a runtime
@@ -78,9 +123,19 @@ interface WallpaperDao {
     @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 ORDER BY addedAt DESC, id DESC LIMIT :limit OFFSET :offset")
     suspend fun canonicalPage(limit: Int, offset: Int): List<WallpaperEntity>
 
+    @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 AND addedAt = :point AND id < :id ORDER BY addedAt DESC, id DESC LIMIT :limit")
+    suspend fun canonicalTied(point: Long, id: String, limit: Int): List<WallpaperEntity>
+
+    @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 AND addedAt < :point ORDER BY addedAt DESC, id DESC LIMIT :limit")
+    suspend fun canonicalBeyond(point: Long, limit: Int): List<WallpaperEntity>
+
     @Transaction
     suspend fun canonicalPlaylistSnapshot(): List<WallpaperEntity> =
-        WallpaperPageReader.readAll { limit, offset -> canonicalPage(limit, offset) }
+        WallpaperPageReader.seek(
+            first = { canonicalPage(it, 0) },
+            tied = { last, n -> canonicalTied(last.addedAt, last.id, n) },
+            beyond = { last, n -> canonicalBeyond(last.addedAt, n) },
+        )
 
     @Query("SELECT * FROM wallpapers WHERE id = :id LIMIT 1")
     suspend fun findById(id: String): WallpaperEntity?

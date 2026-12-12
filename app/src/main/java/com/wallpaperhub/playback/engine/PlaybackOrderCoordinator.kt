@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.wallpaperhub.data.db.AppDatabase
 import com.wallpaperhub.data.db.OrderPatch
+import com.wallpaperhub.data.db.PlanRules
+import com.wallpaperhub.playback.model.PlaybackPhase
 import com.wallpaperhub.data.db.WallpaperEntity
 import com.wallpaperhub.data.repo.PlaybackRepository
 import com.wallpaperhub.data.repo.PlaybackRuntimePolicy
@@ -41,15 +43,49 @@ object PlaybackOrderCoordinator {
         val db = AppDatabase.getInstance(app)
         val dao = db.wallpaperDao()
         val repo = PlaybackRepository.getInstance(app)
-        val settings = VideoWallpaperSettings.read(app)
+        val mixes = db.mixes()
+        var settings = VideoWallpaperSettings.read(app)
+        var mirror: PlanRules? = null
+
+        suspend fun loadRules() {
+            val rule = mixes.rules()
+            if (rule == null) {
+                // First open after 13/14: preserve the existing user's choices, not defaults.
+                mixes.putRules(settings.planRules())
+                return
+            }
+            val mode = requireNotNull(Mode.fromValue(rule.mode))
+            require(rule.weight in 1..10)
+            if (settings.planRules() != rule) {
+                settings = settings.copy(playbackMode = mode, randomEnabled = mode != Mode.SEQUENTIAL,
+                    sequentialReversed = rule.reversed, favoriteShuffle = rule.weighted,
+                    favoriteWeight = rule.weight)
+                mirror = rule
+            }
+        }
+
+        suspend fun storeRules(next: Settings) {
+            val rule = next.planRules()
+            mixes.putRules(rule)
+            mirror = rule
+        }
     }
 
-    /** One transaction owns membership, projection, optional occurrence blocks and position. */
+    private fun Settings.planRules() = PlanRules(mode = playbackMode.value,
+        reversed = sequentialReversed, weighted = favoriteShuffle, weight = favoriteWeight)
+
+    /** One transaction owns rules, membership, projection, optional blocks and position.
+     * The mirror is never visible before the transaction has actually succeeded. */
     private suspend fun <T> write(context: Context, block: suspend Env.() -> T): T =
         withContext(Dispatchers.IO) {
             mutationMutex.withLock {
                 val env = Env(context)
-                env.db.withTransaction { env.block() }
+                val result = env.db.withTransaction {
+                    env.loadRules()
+                    env.block()
+                }
+                env.mirror?.let { VideoWallpaperSettings.mirrorPlan(env.app, it) }
+                result
             }
         }
 
@@ -137,8 +173,7 @@ object PlaybackOrderCoordinator {
             sequentialReversed = sequentialReversed ?: settings.sequentialReversed)
         val rows = dao.canonicalPlaylistSnapshot()
         val result = publish(rows, fresh(rows, current(rows), rules), rules)
-        VideoWallpaperSettings.updatePlaybackMode(app, mode)
-        if (mode == Mode.SEQUENTIAL) VideoWallpaperSettings.updateSequentialReversed(app, rules.sequentialReversed)
+        storeRules(rules)
         result
     }
 
@@ -149,9 +184,7 @@ object PlaybackOrderCoordinator {
             val anchor = current(rows)
             publish(rows, updateFuture(rows, rules, anchor, anchor), rules)
         }
-        VideoWallpaperSettings.prefs(app).edit()
-            .putBoolean(VideoWallpaperSettings.KEY_FAVORITE_SHUFFLE, enabled)
-            .putInt(VideoWallpaperSettings.KEY_FAVORITE_WEIGHT, rules.favoriteWeight).apply()
+        storeRules(rules)
     }
 
     suspend fun flipFavorites(context: Context, ids: List<String>) = write(context) {

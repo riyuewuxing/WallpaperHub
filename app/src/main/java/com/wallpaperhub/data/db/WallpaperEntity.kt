@@ -24,7 +24,10 @@ import com.wallpaperhub.preview.model.MediaScaleMode
         Index(value = ["inPlaylist", "playlistBaseOrder"]),
         Index(value = ["addedAt"]),
         Index(value = ["type", "addedAt"]),
-        Index(value = ["isFavorite", "addedAt"])
+        Index(value = ["isFavorite", "addedAt"]),
+        Index(value = ["addedAt", "id"]),
+        Index(value = ["inPlaylist", "addedAt", "id"]),
+        Index(value = ["inPlaylist", "playlistOrder", "id"])
     ]
 )
 data class WallpaperEntity(

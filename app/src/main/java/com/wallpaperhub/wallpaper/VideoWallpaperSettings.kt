@@ -99,22 +99,17 @@ object VideoWallpaperSettings {
         prefs(context).edit().putInt(KEY_ROTATE_INTERVAL_SECONDS, seconds).apply()
     }
 
-    fun updateRandomEnabled(context: Context, enabled: Boolean) {
-        updatePlaybackMode(context, if (enabled) PlaybackMode.RANDOM else PlaybackMode.SEQUENTIAL)
-    }
-
-    fun updatePlaybackMode(context: Context, playbackMode: PlaybackMode) {
+    /** Read-through compatibility mirror for non-suspending UI/renderer callers. Only invoked
+     * after Room commits the corresponding traversal and rules. A cold start repairs old values. */
+    internal fun mirrorPlan(context: Context, rules: com.wallpaperhub.data.db.PlanRules) {
+        val mode = requireNotNull(PlaybackMode.fromValue(rules.mode))
         prefs(context).edit()
-            .putBoolean(
-                KEY_RANDOM_ENABLED,
-                playbackMode == PlaybackMode.SHUFFLE || playbackMode == PlaybackMode.RANDOM,
-            )
-            .putString(KEY_PLAYBACK_MODE, playbackMode.value)
+            .putBoolean(KEY_RANDOM_ENABLED, mode != PlaybackMode.SEQUENTIAL)
+            .putString(KEY_PLAYBACK_MODE, mode.value)
+            .putBoolean(KEY_SEQUENTIAL_REVERSED, rules.reversed)
+            .putBoolean(KEY_FAVORITE_SHUFFLE, rules.weighted)
+            .putInt(KEY_FAVORITE_WEIGHT, rules.weight)
             .apply()
-    }
-
-    fun updateSequentialReversed(context: Context, reversed: Boolean) {
-        prefs(context).edit().putBoolean(KEY_SEQUENTIAL_REVERSED, reversed).apply()
     }
 
     /** Legacy compatibility entry point. Global gravity is intentionally no longer persisted. */

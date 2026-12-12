@@ -18,8 +18,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistStateEntity::class,
         PlaylistBlock::class,
         MediaAnalysisEntity::class,
+        PlanRules::class,
+        MixEntity::class,
+        MixMember::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = false,
 )
 @TypeConverters(Converters::class)
@@ -27,6 +30,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun wallpaperDao(): WallpaperDao
     abstract fun playbackDao(): PlaybackDao
+    abstract fun mixes(): MixDao
     abstract fun mediaAnalysisDao(): MediaAnalysisDao
 
     companion object {
@@ -164,6 +168,23 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // Additive only. Initialize active rules from the user's legacy preferences on first use,
+        // never from SQL defaults. No rewriting or copying of media or existing playback blocks.
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_wallpapers_addedAt_id ON wallpapers (addedAt, id)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_wallpapers_inPlaylist_addedAt_id ON wallpapers (inPlaylist, addedAt, id)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_wallpapers_inPlaylist_playlistOrder_id ON wallpapers (inPlaylist, playlistOrder, id)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS plan_rules (id INTEGER NOT NULL PRIMARY KEY, " +
+                    "mode TEXT NOT NULL, reversed INTEGER NOT NULL, weighted INTEGER NOT NULL, weight INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS mixes (id TEXT NOT NULL PRIMARY KEY, " +
+                    "name TEXT NOT NULL, savedAt INTEGER NOT NULL, token TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS mix_members (mixId TEXT NOT NULL, " +
+                    "mediaId TEXT NOT NULL, PRIMARY KEY(mixId,mediaId), " +
+                    "FOREIGN KEY(mixId) REFERENCES mixes(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -185,6 +206,7 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_11_12,
                         MIGRATION_12_13,
                         MIGRATION_13_14,
+                        MIGRATION_14_15,
                     )
                     .build()
                     .also { INSTANCE = it }
