@@ -944,17 +944,6 @@ class VideoWallpaperService : WallpaperService() {
                 releasePlayerLocked()
                 releaseRendererLocked()
                 val videoUri = VideoWallpaperStarter.loadVideoUri(this@VideoWallpaperService)
-                if (videoUri == null) {
-                    Log.w(TAG, "未找到视频 URI，无法启动动态壁纸")
-                    WallpaperDebugLog.e(
-                        "engine",
-                        "surface_missing_target_uri",
-                        null,
-                        "engine" to engineId,
-                    )
-                    return@post
-                }
-
                 val r = try {
                     GLVideoRenderer(
                         surface,
@@ -978,6 +967,14 @@ class VideoWallpaperService : WallpaperService() {
                 r.setDisplayGravity(settings.displayGravity)
                 r.setTransitionType(settings.transitionType)
                 videoSurface = Surface(r.surfaceTexture)
+                if (videoUri == null) {
+                    // System chooser can request this engine on first install, before any app selection.
+                    // Do not silently publish the first gallery item or an acknowledgement.
+                    WallpaperDebugLog.w("engine", "surface_missing_target_uri", "engine" to engineId,
+                        "preview" to isPreview)
+                    renderEmptySurfaceLocked(r, failed = false)
+                    return@post
+                }
 
                 WallpaperDebugLog.i(
                     "engine",
@@ -995,6 +992,36 @@ class VideoWallpaperService : WallpaperService() {
                     loadQueueAndRebuild(videoUri, includeStartWhenMissing = true, restoreCursor = true)
                 }
             }
+        }
+
+        /** A single static frame instead of indefinite system loading. No session or command write. */
+        private fun renderEmptySurfaceLocked(r: GLVideoRenderer, failed: Boolean) {
+            if (engineDestroyed || r !== renderer || !outputReady()) return
+            val width = surfaceWidth.coerceIn(1, 1080)
+            val height = (width.toLong() * surfaceHeight / surfaceWidth.coerceAtLeast(1)).toInt().coerceIn(1, 2400)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = android.graphics.Canvas(bitmap)
+                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                paint.shader = android.graphics.LinearGradient(0f, 0f, width.toFloat(), height.toFloat(),
+                    0xFF101B30.toInt(), 0xFF173B3A.toInt(), android.graphics.Shader.TileMode.CLAMP)
+                canvas.drawPaint(paint)
+                if (isPreview) {
+                    paint.shader = null
+                    paint.textAlign = android.graphics.Paint.Align.CENTER
+                    paint.color = 0xFFF4FAFA.toInt()
+                    paint.textSize = minOf(width * .054f, height * .07f)
+                    canvas.drawText(if (failed) "暂时无法预览" else "尚未选择壁纸", width / 2f, height * .46f, paint)
+                    paint.color = 0xFFBBD4D9.toInt()
+                    paint.textSize *= .71f
+                    canvas.drawText(if (failed) "请检查文件和读取权限后重试" else "请先在壁纸管家中选择并应用",
+                        width / 2f, height * .46f + paint.textSize * 2.5f, paint)
+                }
+                RenderTransitionPolicy.withoutOffscreenTransition {
+                    r.transitionTo(GLVideoRenderer.StaticRenderSource(bitmap))
+                }
+                r.draw()
+            } finally { bitmap.recycle() }
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
@@ -2376,6 +2403,15 @@ class VideoWallpaperService : WallpaperService() {
             pendingFrameUri = null
             val id = pendingCommandId
             val message = "无法播放这项壁纸，请检查文件、读取权限或视频格式。"
+            if (isPreview) {
+                // Do not tear down a decoder reentrantly inside a Media3/GL callback.
+                renderHandler.post {
+                    if (generation == playGeneration && failedGeneration == generation) {
+                        renderer?.let { renderEmptySurfaceLocked(it, failed = true) }
+                    }
+                }
+                return
+            }
             if (id != null) {
                 failPlaybackCommandIfPresent(id, code, message)
                 pendingCommandId = null

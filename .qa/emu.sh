@@ -42,7 +42,7 @@ python3 .qa/compare.py old
 adb shell am force-stop com.wallpaperhub
 install_pair .
 exercise() {
-  adb shell am instrument -w -e synthetic yes -e class "com.wallpaperhub.V2DeviceContract#$1" com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$1.log"
+  timeout 120s adb shell am instrument -w -e synthetic yes -e class "com.wallpaperhub.V2DeviceContract#$1" com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$1.log" || echo "timeout: $1" >> out/failures.txt
   grep -q 'OK (1 test)' "out/$1.log" || echo "test failed: $1" >> out/failures.txt
   adb shell am force-stop com.wallpaperhub
 }
@@ -50,13 +50,17 @@ exercise inspectUpgrade
 python3 .qa/compare.py candidate
 exercise weightedMixedPlan
 exercise afterProcessRestart
-python3 .qa/visit.py
+adb shell am start -W -S -n com.wallpaperhub/.MainActivity
+sleep 4
+adb exec-out screencap -p >out/restart.png
+adb logcat -d -s WPH_TRACE >out/order.log
+adb shell am force-stop com.wallpaperhub
 adb logcat -b crash -d > out/crash.log
-adb shell dumpsys meminfo com.wallpaperhub >out/mem.txt
+adb shell dumpsys meminfo com.wallpaperhub >out/mem.txt || true
 adb install -r app/build/outputs/apk/benchmark/app-benchmark.apk
 adb install -r "$(find benchmark/build/outputs -name '*.apk' | head -1)"
 adb shell pm list instrumentation | tee out/instrument.txt
-adb shell am instrument -w -e androidx.benchmark.suppressErrors EMULATOR com.wallpaperhub.benchmark/androidx.test.runner.AndroidJUnitRunner | tee out/bench.txt
+timeout 1020s adb shell am instrument -w -e androidx.benchmark.suppressErrors EMULATOR com.wallpaperhub.benchmark/androidx.test.runner.AndroidJUnitRunner | tee out/bench.txt || echo "benchmark failed or timed out" >> out/failures.txt
 adb pull /sdcard/Android/media/com.wallpaperhub.benchmark/ out/benchmark >/dev/null 2>&1 || true
 grep -q 'OK (2 tests)' out/bench.txt || echo 'benchmark failed' >> out/failures.txt
 test ! -s out/failures.txt

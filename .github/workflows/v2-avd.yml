@@ -11,13 +11,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: wallpaperhub-v2-avd2-${{ github.ref }}
+  group: wallpaperhub-v2-replay-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 43
     steps:
       - name: Checkout clean public repository
         uses: actions/checkout@v4
@@ -85,7 +85,7 @@ jobs:
           ./gradlew  :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :benchmark:assembleBenchmark --max-workers=2 --stacktrace --no-configuration-cache --continue
 
       - name: Exercise ephemeral public image
-        run: bash .qa/emu.sh
+        run: timeout 2100s bash .qa/emu.sh
       - name: Record identity
         if: always()
         run: |
@@ -96,6 +96,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: public-qa
+          name: upgrade-evidence
           path: out
           retention-days: 14
