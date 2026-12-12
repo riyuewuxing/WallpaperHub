@@ -1,0 +1,77 @@
+name: WallpaperHub V2 public unsigned shrink check
+
+on:
+  push:
+    branches: [ci/v2-astra-full-upgrade-20261212]
+    paths:
+      - .github/workflows/v2-shrink.yml
+      - .qa/r8
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wallpaperhub-v2-shrink-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout clean public repository
+        uses: actions/checkout@v4
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Locate installed Android command-line tools
+        shell: bash
+        run: |
+          SDK_ROOT="/usr/local/lib/android/sdk"
+          test -d "$SDK_ROOT"
+          MANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+          test -n "$MANAGER"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$(dirname "$MANAGER")" >> "$GITHUB_PATH"
+          "$MANAGER" --version
+          yes | "$MANAGER" --licenses > /dev/null || true
+
+      - name: Android API 36
+        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+
+      - name: Use official artifact repositories on CI
+        run: sed -i '/maven.aliyun.com/d' settings.gradle.kts
+
+      - name: Prepare Gradle 8.9 distribution with retry
+        shell: bash
+        run: |
+          curl -fL --retry 6 --retry-delay 2 --retry-all-errors \
+            https://services.gradle.org/distributions/gradle-8.9-bin.zip \
+            -o "$RUNNER_TEMP/gradle-8.9-bin.zip"
+          sed -i "s#^distributionUrl=.*#distributionUrl=file\\://$RUNNER_TEMP/gradle-8.9-bin.zip#" gradle/wrapper/gradle-wrapper.properties
+
+      - name: Build public unsigned shrink variant and inspect locally only
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --max-workers=2 --no-configuration-cache
+          candidate=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$candidate"
+          sha256sum "$candidate" | tee checksums.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$candidate" | head -4
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$candidate"
+          ls -l app/build/outputs/mapping/release
+      - name: Evidence only; no distribution
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-shrink
+          path: |
+            checksums.txt
+            app/build/outputs/logs
+          retention-days: 14
