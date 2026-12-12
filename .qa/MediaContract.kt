@@ -1,0 +1,140 @@
+package com.wallpaperhub
+
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import androidx.test.platform.app.InstrumentationRegistry
+import com.wallpaperhub.analysis.*
+import com.wallpaperhub.data.db.*
+import com.wallpaperhub.data.model.WallpaperType
+import com.wallpaperhub.data.repo.*
+import com.wallpaperhub.playback.engine.PlaybackOrderCoordinator
+import com.wallpaperhub.wallpaper.*
+import com.wallpaperhub.ui.library.*
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Only run inside the disposable emulator created by the matching public workflow. */
+class MediaContract {
+    private val app = InstrumentationRegistry.getInstrumentation().targetContext
+    private val db by lazy { AppDatabase.getInstance(app) }
+    private val dao by lazy { db.wallpaperDao() }
+    private val repo by lazy { WallpaperRepository.getInstance(app) }
+    private val playback by lazy { PlaybackRepository.getInstance(app) }
+    private val coord=PlaybackOrderCoordinator
+
+    private suspend fun checkSynthetic() {
+        check(BuildConfig.DEBUG && Build.HARDWARE in setOf("goldfish","ranchu"))
+        check(InstrumentationRegistry.getArguments().getString("synthetic")=="yes")
+        check(dao.count()==40 && dao.allSnapshot().all { it.id.startsWith("fixture-") })
+    }
+    @Test fun mediaAndProtectedDeletion() = runBlocking {
+        checkSynthetic()
+        val photos=dao.allSnapshot()
+        val before=photos.mapTo(hashSetOf()) { it.id }
+        val video=dao.findById("fixture-1")!!
+        val image=dao.findById("fixture-2")!!
+        val uri=PrivateFileUriHelper.safeUri(app,image.uri)
+        assertEquals("content",uri.scheme)
+        val videoUri=PrivateFileUriHelper.safeUri(app,video.uri)
+        val group=LibraryFilterState(groupTag="Test Group", favoriteOnly=true)
+        assertEquals(2,photos.count { it.matches(group) })
+        assertEquals(1,photos.count { it.matches(LibraryFilterState(query="SYNTHETIC")) })
+        assertEquals(1,photos.count { it.matches(LibraryFilterState(media=LibraryMediaFilter.VIDEO)) })
+        val baseline=playback.getPlaylistState()!!.queue
+        val start=SystemClock.elapsedRealtime()
+        val prepared=Round4ImportDeduplicator(app).preflight(repo,listOf(uri,videoUri))
+        assertEquals(2,prepared.duplicateCount)
+        assertTrue(prepared.acceptedUris.isEmpty())
+        val empty=File(app.cacheDir,"blank.jpg").apply { createNewFile() }
+        val rejected=repo.importFromUrisCopied(listOf(Uri.fromFile(empty),
+            Uri.parse("content://not.installed.example.invalid/deleted.png")))
+        assertEquals(0,rejected.total)
+        assertEquals(2,rejected.skipped)
+        val result=repo.importFromUrisCopied(listOf(uri,uri,videoUri))
+        assertEquals(1,result.addedImage)
+        assertEquals(1,result.addedVideo)
+        assertEquals(1,result.skipped)
+        assertEquals(2,Round4ImportGroupAssigner(app).assignFresh(before,"  New  "))
+        val copies=dao.allSnapshot().filterNot { it.id in before }
+        assertEquals(2,copies.size)
+        assertTrue(copies.all { it.groupTag=="New" && !it.inPlaylist })
+        assertEquals(baseline,playback.getPlaylistState()!!.queue)
+        val duplicates=ExactDuplicateScanner(app,db.mediaAnalysisDao()).scan(dao.allSnapshot())
+        assertEquals(2,duplicates.groups.size)
+        val broken=File(app.cacheDir,"corrupt.png").apply { writeText("not pixels") }
+        val invalid=image.copy(id="probe-corrupt", uri=Uri.fromFile(broken).toString())
+        val stale=image.copy(id="probe-gone",uri="content://not.installed.example.invalid/deleted.png")
+        dao.insertAll(listOf(invalid,stale))
+        val signals=MediaSignalExtractor(app,db.mediaAnalysisDao())
+        val review=signals.scan(listOf(image,video,invalid,stale),true)
+        assertEquals(2,review.failed)
+        assertTrue(review.rows.take(2).all { it.status=="READY" && it.visualHashSequence.isNotEmpty() })
+        assertTrue(review.rows.takeLast(2).all { it.status=="FAILED" && it.visualHashSequence.isEmpty() && it.qualityScore==null })
+        val visual=VisualDuplicateScanner(signals).scan(listOf(image,video)+copies+invalid+stale)
+        assertEquals(2,visual.failed)
+        assertTrue(visual.groups.none { it.wallpaperIds.contains(invalid.id) || it.wallpaperIds.contains(stale.id) })
+        assertTrue(visual.reused>=2)
+        assertEquals(2,dao.deleteByIds(listOf(invalid.id,stale.id)))
+        assertEquals(0,repo.deleteMany(copies.map { it.copy(id="unmatched") }))
+        assertEquals(2,repo.deleteMany(copies))
+        assertEquals(40,dao.count())
+        val p=playback.getPlaylistState()!!
+        playback.markRuntimeApplied(video.uri,0,expectedRevision=p.revision)
+        assertEquals(0,repo.deleteMany(listOf(video)))
+        assertTrue(File(Uri.parse(video.uri).path!!).length()>0L)
+        assertTrue(File(Uri.parse(image.uri).path!!).length()>0L)
+        assertEquals(0,File(app.getExternalFilesDir(null),"wallpapers").listFiles()!!.count { it.extension=="partial" })
+        Log.i("WPH_EXTRA","provider: "+(SystemClock.elapsedRealtime()-start)+" ms; exact="+duplicates.groups.size+
+            " visual="+visual.groups.size+" unreadable="+visual.failed+" reused="+visual.reused+" unchanged=40")
+    }
+    @Test fun realPersistentCoordinator() = runBlocking {
+        checkSynthetic()
+        val count=10_000
+        val samples=List(count) { i -> WallpaperEntity("many-$i","content://example.invalid/item/"+i+".jpg",
+            WallpaperType.STATIC,"sample-$i.jpg",i.toLong(),isFavorite=i%2==0) }
+        val a=SystemClock.elapsedRealtime()
+        dao.insertAll(samples)
+        coord.clearMembers(app)
+        coord.switchMode(app,VideoWallpaperSettings.PlaybackMode.SHUFFLE)
+        coord.updateWeight(app,true,10)
+        val b=SystemClock.elapsedRealtime()
+        coord.addMembers(app,samples)
+        val initial=playback.getPlaylistState()!!
+        val c=SystemClock.elapsedRealtime()
+        assertEquals(55_000,initial.queue.size)
+        assertEquals(10_000,initial.queue.toSet().size)
+        assertEquals(27,db.playbackDao().getBlocks().size)
+        val point=initial.queue.lastIndexOf(samples[0].uri)
+        playback.markRuntimeApplied(samples[0].uri, point,expectedRevision=initial.revision)
+        assertEquals(point,playback.getPlaylistState()!!.currentIndex)
+        val d=SystemClock.elapsedRealtime()
+        coord.flipFavorites(app,listOf(samples[1].id))
+        val changed=playback.getPlaylistState()!!
+        assertEquals(55_009,changed.queue.size)
+        assertEquals(initial.queue.take(point+1),changed.queue.take(point+1))
+        val e=SystemClock.elapsedRealtime()
+        val rt=Runtime.getRuntime()
+        Log.i("WPH_EXTRA","persistent: count=$count blocks=27 initial=55000 amended=55009 "+
+            " seedMs="+(b-a)+" addAndLoadMs="+(c-b)+" indexAndReceiptMs="+(d-c)+" amendMs="+(e-d)+
+            " heapAfter="+(rt.totalMemory()-rt.freeMemory())+" heapMax="+rt.maxMemory())
+        check(app.getSharedPreferences("test",0).edit().putInt("point",point).commit())
+    }
+    @Test fun afterRealPersistentProcessDeath() = runBlocking {
+        check(BuildConfig.DEBUG && Build.HARDWARE in setOf("ranchu","goldfish"))
+        check(InstrumentationRegistry.getArguments().getString("synthetic")=="yes")
+        val a=SystemClock.elapsedRealtime()
+        assertEquals(10_040,dao.count())
+        val before=playback.getPlaylistState()!!
+        assertEquals(55_009,before.queue.size)
+        coord.reconcile(app)
+        val result=playback.getPlaylistState()!!
+        assertEquals(before,result)
+        assertEquals(app.getSharedPreferences("test",0).getInt("point",-1),result.currentIndex)
+        assertEquals(result.queue[(result.currentIndex+1)%result.queue.size],playback.getSession().nextPreviewUri)
+        Log.i("WPH_EXTRA","persistent: restartMs="+(SystemClock.elapsedRealtime()-a)+" cursor="+result.currentIndex)
+    }
+}

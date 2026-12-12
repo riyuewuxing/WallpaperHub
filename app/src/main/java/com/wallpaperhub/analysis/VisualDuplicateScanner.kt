@@ -33,6 +33,7 @@ class VisualDuplicateScanner(
         val rowsById = analysis.rows.associateBy { it.wallpaperId }
         val members = wallpapers.mapNotNull { entity ->
             val row = rowsById[entity.id] ?: return@mapNotNull null
+            if (row.status != com.wallpaperhub.data.db.MediaAnalysisStatus.READY) return@mapNotNull null
             val hashes = MediaDigest.decodeHashSequence(row.visualHashSequence)
             if (hashes.isEmpty()) return@mapNotNull null
             DuplicateMember(

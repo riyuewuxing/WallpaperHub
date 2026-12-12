@@ -41,7 +41,8 @@ class MediaSignalExtractor(
 
     suspend fun scan(
         wallpapers: List<WallpaperEntity>,
-        requireVisualFingerprint: Boolean,
+        // Both visual and quality review now require decoded pixels; preserve the call-site API.
+        @Suppress("UNUSED_PARAMETER") requireVisualFingerprint: Boolean,
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
     ): ScanResult = withContext(Dispatchers.IO) {
         val target = targetPixels()
@@ -71,7 +72,7 @@ class MediaSignalExtractor(
                 existing!!.analysisVersion == CURRENT_MEDIA_ANALYSIS_VERSION &&
                 existing.qualityScore != null &&
                 existing.status == MediaAnalysisStatus.READY &&
-                (!requireVisualFingerprint || existing.visualHashSequence.isNotBlank())
+                existing.visualHashSequence.isNotBlank()
 
             val row = if (fresh) {
                 reused++
@@ -95,7 +96,7 @@ class MediaSignalExtractor(
                         sourceSizeBytes = stamp.sizeBytes,
                         sourceLastModified = stamp.revisionStamp,
                         sha256 = reusableExisting?.sha256,
-                        visualHashSequence = reusableExisting?.visualHashSequence.orEmpty(),
+                        visualHashSequence = "",
                         width = wallpaper.width,
                         height = wallpaper.height,
                         durationMs = wallpaper.duration,
@@ -134,6 +135,9 @@ class MediaSignalExtractor(
             WallpaperType.STATIC -> analyzeStatic(uri, wallpaper)
             WallpaperType.VIDEO -> analyzeVideo(uri, wallpaper)
         }
+        // Metadata can survive permission loss, a failed copy or a corrupt replacement.
+        // Do not mark a sample READY or rank it for cleanup if no pixels were actually read.
+        check(extracted.hashes.isNotEmpty()) { "No decoded media sample" }
         val width = extracted.width ?: wallpaper.width
         val height = extracted.height ?: wallpaper.height
         val duration = extracted.durationMs ?: wallpaper.duration
@@ -151,11 +155,7 @@ class MediaSignalExtractor(
             )
         )
         val flags = assessment.flags.joinToString(",") { it.name }
-        val visual = if (extracted.hashes.isNotEmpty()) {
-            MediaDigest.encodeHashSequence(extracted.hashes)
-        } else {
-            reusableExisting?.visualHashSequence.orEmpty()
-        }
+        val visual = MediaDigest.encodeHashSequence(extracted.hashes)
         val usable = assessment.upscaleFactor != null ||
             extracted.detailScore != null ||
             extracted.bitrateBitsPerSecond != null
@@ -200,7 +200,7 @@ class MediaSignalExtractor(
 
     private fun analyzeStatic(uri: Uri, wallpaper: WallpaperEntity): ExtractedSignals {
         val decoded = decodeSampledBitmap(uri, STATIC_SAMPLE_MAX_DIMENSION)
-            ?: return ExtractedSignals(width = wallpaper.width, height = wallpaper.height)
+            ?: return ExtractedSignals()
         return try {
             val signals = signalsForBitmap(decoded.bitmap)
             ExtractedSignals(
