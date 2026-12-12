@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
@@ -113,8 +114,20 @@ private fun visualsFrom(profile: ThemeProfile): WallpaperVisuals {
     val primary = readableAcross(Color(profile.textPrimaryArgb), sceneBases + effectiveSurfaces, 7f)
     val secondary = readableAcross(Color(profile.textSecondaryArgb), sceneBases + effectiveSurfaces, 4.5f)
 
+    // Derive ink for light glass from the user's own hue; never change saved profile swatches.
+    val lightPanels = primary.luminance() < .35f
+    fun ink(argb: Int): Color {
+        val color = Color(argb)
+        if (!lightPanels) return color
+        for (step in 0..10) {
+            val candidate = Color.Black.copy(alpha = step * .10f).compositeOver(color.copy(alpha = 1f))
+            if ((sceneBases + effectiveSurfaces).all { contrastRatio(candidate, it) >= 4.5f }) return candidate
+        }
+        return primary
+    }
+
     return WallpaperVisuals(
-        accent = Color(profile.accentArgb),
+        accent = ink(profile.accentArgb),
         background = background,
         backgroundMid = backgroundMid,
         backgroundBottom = backgroundBottom,
@@ -127,19 +140,19 @@ private fun visualsFrom(profile: ThemeProfile): WallpaperVisuals {
         textPrimary = primary,
         textSecondary = secondary,
         navigation = Color(profile.navigationArgb),
-        primaryButton = Color(profile.primaryButtonArgb),
-        primaryButtonContent = Color(profile.primaryButtonContentArgb),
-        secondaryButton = Color(profile.secondaryButtonArgb),
-        selected = Color(profile.selectedArgb),
-        stroke = Color(profile.strokeArgb),
+        primaryButton = ink(profile.primaryButtonArgb),
+        primaryButtonContent = readableForeground(ink(profile.primaryButtonArgb), Color(profile.primaryButtonContentArgb)),
+        secondaryButton = if (lightPanels) Color(profile.accentArgb).copy(alpha = .10f).compositeOver(surface) else Color(profile.secondaryButtonArgb),
+        selected = ink(profile.selectedArgb),
+        stroke = ink(profile.strokeArgb),
         focus = Color(profile.focusArgb),
         glow = Color(profile.glowArgb),
         ripple = Color(profile.rippleArgb),
         particlePrimary = Color(profile.particlePrimaryArgb),
         particleSecondary = Color(profile.particleSecondaryArgb),
-        success = Color(profile.successArgb),
-        warning = Color(profile.warningArgb),
-        error = Color(profile.errorArgb),
+        success = ink(profile.successArgb),
+        warning = ink(profile.warningArgb),
+        error = ink(profile.errorArgb),
     )
 }
 
@@ -147,7 +160,8 @@ private fun visualsFrom(profile: ThemeProfile): WallpaperVisuals {
 val LocalWallpaperVisuals = compositionLocalOf { visualsFrom(ThemeProfile.default()) }
 val LocalWallpaperThemeProfile = compositionLocalOf { ThemeProfile.default() }
 
-private fun themeScheme(v: WallpaperVisuals): ColorScheme = darkColorScheme(
+private fun themeScheme(v: WallpaperVisuals): ColorScheme =
+    (if (v.textPrimary.luminance() < .35f) lightColorScheme() else darkColorScheme()).copy(
     primary = v.primaryButton,
     onPrimary = readableForeground(v.primaryButton, v.primaryButtonContent),
     primaryContainer = v.secondaryButton,
@@ -159,7 +173,7 @@ private fun themeScheme(v: WallpaperVisuals): ColorScheme = darkColorScheme(
     tertiary = v.selected,
     onTertiary = readableForeground(v.selected, v.primaryButtonContent),
     tertiaryContainer = v.secondaryButton,
-    onTertiaryContainer = v.textPrimary,
+    onTertiaryContainer = readableForeground(v.secondaryButton, v.textPrimary),
     background = Color.Transparent,
     onBackground = v.textPrimary,
     surface = v.surface,
@@ -171,7 +185,7 @@ private fun themeScheme(v: WallpaperVisuals): ColorScheme = darkColorScheme(
     error = v.error,
     onError = readableForeground(v.error, Color.White),
     errorContainer = v.error.copy(alpha = 0.18f),
-    onErrorContainer = Color.White,
+    onErrorContainer = v.textPrimary,
     surfaceTint = v.accent,
 )
 

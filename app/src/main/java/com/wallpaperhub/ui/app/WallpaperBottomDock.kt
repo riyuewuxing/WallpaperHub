@@ -70,7 +70,7 @@ fun WallpaperBottomDock(
                     label = "dock_size_${destination.route}",
                 )
                 val activeSurface by animateColorAsState(
-                    targetValue = if (selected) visuals.secondaryButton.copy(alpha = 0.48f) else Color.Transparent,
+                    targetValue = if (selected) visuals.selected.copy(alpha = 0.12f) else Color.Transparent,
                     animationSpec = spring(dampingRatio = 0.90f, stiffness = 620f),
                     label = "dock_surface_${destination.route}",
                 )

@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
             WallpaperHubTheme(profile = profile) {
                 val visuals = LocalWallpaperVisuals.current
                 // Scene contrast, not system day/night, determines the foreground of the transparent bars.
-                val lightStatus = visuals.background.luminance() > .35f
+                val lightStatus = visuals.textPrimary.luminance() < .35f
                 val lightNavigation = visuals.navigation.luminance() > .35f
                 SideEffect {
                     val bars = WindowCompat.getInsetsController(window, window.decorView)

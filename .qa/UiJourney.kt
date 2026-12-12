@@ -114,7 +114,7 @@ class UiJourney {
             if (n == 0 && handle != null && handle.performAction(Node.ACTION_DISMISS)) {
                 note("modal dismiss via action")
                 Thread.sleep(2350)
-            } else if (nodes.isEmpty()) Thread.sleep(1200) else back()
+            } else back()
             if (n==2) note("dismiss retry: "+read().map(::name).joinToString("|").take(125))
         }
     }
@@ -160,7 +160,7 @@ class UiJourney {
                         }
                         if (click("省电模式下继续播放动态壁纸")) screen("07-opt")
                         scroll();screen("08-bottom")
-                        if (click("清空轮播队列",true)) { screen("09-clear");click("取消") }
+                        if (click("清空轮播队列",true)) { screen("09-clear");click("取消"); Thread.sleep(1400); back() }
                     }
                     leaveSheet()
                 }
@@ -238,6 +238,7 @@ class UiJourney {
                 }
                 screen("45-light-custom",2300)
                 if (click("设置")) screen("46-light-settings")
+                if (click("轮播") && click("轮播设置")) { screen("47-light-controls");leaveSheet() }
             }
         } finally { runBlocking { theme.reset() } }
         finish()

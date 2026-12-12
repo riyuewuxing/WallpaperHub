@@ -1,1 +1,1 @@
-valid key event timestamps; use dismiss on sheets on disposable AVD only
+distinguish alert cancel from sheet dismissal; light sheets + fresh UI

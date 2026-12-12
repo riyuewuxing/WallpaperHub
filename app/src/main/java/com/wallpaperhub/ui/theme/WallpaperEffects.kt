@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.layout
@@ -239,19 +240,25 @@ fun WallpaperBackdrop(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Local contrast protection: keep status/title and dock zones readable without dimming the
-        // artwork's entire middle field.
-        Canvas(Modifier.fillMaxSize()) {
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.31f),
-                    0.14f to Color.Black.copy(alpha = 0.06f),
-                    0.30f to Color.Transparent,
-                    0.78f to Color.Transparent,
-                    1f to Color.Black.copy(alpha = 0.25f),
-                ),
+        // The artwork can stay dark even when the profile asks for light glass. Match the
+        // scrim to the effective ink, behind app chrome but never over the user's media.
+        val lightScene = visuals.textPrimary.luminance() < .35f
+        val protection = remember(lightScene) {
+            if (lightScene) Brush.verticalGradient(
+                0f to Color.White.copy(alpha = .81f),
+                .25f to Color.White.copy(alpha = .64f),
+                .8f to Color.White.copy(alpha = .62f),
+                1f to Color.White.copy(alpha = .76f),
+            ) else Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = .31f),
+                .18f to Color.Black.copy(alpha = .30f),
+                .35f to Color.Black.copy(alpha = .25f),
+                .46f to Color.Transparent,
+                .78f to Color.Transparent,
+                1f to Color.Black.copy(alpha = .25f),
             )
         }
+        Canvas(Modifier.fillMaxSize()) { drawRect(brush = protection) }
 
         if (bursts.isNotEmpty()) {
             Canvas(Modifier.fillMaxSize()) {
