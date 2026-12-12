@@ -36,6 +36,9 @@ class WallpaperPreviewViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = wallpaperHubApp.repository
     private val playbackRepo = wallpaperHubApp.playbackRepository
 
+    private val _unavailable = MutableStateFlow(false)
+    val unavailable: StateFlow<Boolean> = _unavailable
+
     private val _entity = MutableStateFlow<WallpaperEntity?>(null)
     val entity: StateFlow<WallpaperEntity?> = _entity
 
@@ -56,7 +59,15 @@ class WallpaperPreviewViewModel(app: Application) : AndroidViewModel(app) {
     fun load(id: String) {
         WallpaperDebugLog.d("preview_vm", "load_start", "wallpaperId" to id.take(8))
         viewModelScope.launch(Dispatchers.IO) {
-            val item = repo.findById(id) ?: return@launch
+            _unavailable.value = false
+            val item = try { repo.findById(id) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { null }
+            if (item == null) {
+                _entity.value = null
+                _unavailable.value = true
+                return@launch
+            }
             val saved = if (item.cropRevision > 0L) {
                 CropTransform(
                     scale = item.cropScale,

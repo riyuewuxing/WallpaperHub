@@ -66,6 +66,9 @@ internal object WeightedShuffle {
         members.forEach { quota[it] = if (it in favorites) weight.coerceIn(1, 10) else 1 }
         if (quota.isEmpty()) return Plan(emptyList(), -1)
         if (cursor !in old.indices) return Plan(round(members, favorites, weight, null, random), 0)
+        if (cursor == 0 && old.first() in quota) {
+            return Plan(round(members, favorites, weight, old.first(), random), 0)
+        }
         val out = ArrayList<String>()
         for (i in 0..cursor) {
             val uri = old[i]

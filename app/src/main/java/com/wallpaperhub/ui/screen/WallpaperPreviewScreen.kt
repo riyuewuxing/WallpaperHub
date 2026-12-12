@@ -65,6 +65,7 @@ fun WallpaperPreviewScreen(
     vm: WallpaperPreviewViewModel = viewModel(),
 ) {
     LaunchedEffect(wallpaperId) { vm.load(wallpaperId) }
+    val unavailable by vm.unavailable.collectAsStateWithLifecycle()
     val entity by vm.entity.collectAsStateWithLifecycle()
     val initialOffset by vm.initialOffset.collectAsStateWithLifecycle()
     val initialScale by vm.initialScale.collectAsStateWithLifecycle()
@@ -113,7 +114,8 @@ fun WallpaperPreviewScreen(
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
             contentAlignment = Alignment.Center,
         ) {
-            CircularProgressIndicator(color = accent)
+            if (unavailable) MissingWallpaper(onBack) { vm.load(wallpaperId) }
+                else CircularProgressIndicator(color = accent)
         }
         return
     }

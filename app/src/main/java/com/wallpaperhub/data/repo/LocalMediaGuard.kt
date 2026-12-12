@@ -11,6 +11,13 @@ internal object LocalMediaGuard {
         child != parent && child.path.startsWith(parent.path + File.separator)
     } catch (_: Exception) { false }
 
+    /** Leave room for the millis/UUID prefix and extension on a 255-byte filesystem. */
+    fun shortStem(stem: String): String {
+        var end = stem.length.coerceAtMost(80)
+        while (end > 0 && (stem[end-1].isHighSurrogate() || stem.take(end).toByteArray().size > 180)) end--
+        return stem.take(end).ifBlank { "wallpaper" }
+    }
+
     /** Never leave a partially copied URI discoverable by the library scanner. */
     fun copy(input: InputStream, target: File): Boolean {
         val root = target.parentFile ?: return false

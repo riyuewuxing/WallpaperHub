@@ -16,7 +16,14 @@ class WallpaperPowerMatrixTest {
             val allowed = if (!visible || !screen || !surface || destroyed || hot) false
                 else if (saver) exception else true
             assertEquals("mask=$mask", allowed, play)
-            if (!isVideo || !prepared) assertFalse(play && isVideo && prepared)
+            assertEquals("motion mask=$mask", allowed && isVideo && prepared,
+                WallpaperVisibilityPolicy.canPresentMotion(play, isVideo, prepared))
+            for (interval in listOf(0, 30)) for (size in 1..2) {
+                assertEquals(allowed && !preview && prepared && interval == 0 && size > 1,
+                    WallpaperVisibilityPolicy.shouldAdvanceAtVideoBoundary(
+                        play, preview, !prepared, interval, size,
+                    ))
+            }
             if (saver || preview || !screen || visible) {
                 assertFalse(WallpaperVisibilityPolicy.shouldDeferVideoDecoderPause(
                     visible, screen, saver, preview,

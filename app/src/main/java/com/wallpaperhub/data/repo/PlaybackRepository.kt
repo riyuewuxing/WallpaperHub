@@ -520,8 +520,10 @@ class PlaybackRepository private constructor(
                 current.copy(
                     desiredUri = currentUri,
                     queueRevision = revision,
-                    currentIndex = physicalIndex,
-                    nextPreviewUri = physicalNext,
+                    // Until takeover, stable position, applied URI and preview remain one tuple.
+                    // During initial setup there may not yet be a confirmed wallpaper.
+                    currentIndex = if (current.appliedUri == null) physicalIndex else current.currentIndex,
+                    nextPreviewUri = if (current.appliedUri == null) physicalNext else current.nextPreviewUri,
                     updatedAt = System.currentTimeMillis(),
                 ).toEntity()
             )
@@ -535,6 +537,17 @@ class PlaybackRepository private constructor(
                 "command" to WallpaperDebugLog.command(current.commandId),
                 "phase" to current.phase,
             )
+        }
+    }
+
+    internal suspend fun markRuntimeFailure(uri: String, revision: Long, code: String, message: String) {
+        AppDatabase.getInstance(context).withTransaction {
+            val current = dao.getSession().toModel()
+            if (current.queueRevision != revision || current.desiredUri != uri ||
+                !PlaybackRuntimePolicy.canCommitRuntimePosition(current.commandId, current.phase)
+            ) return@withTransaction
+            dao.upsertSession(current.copy(phase = PlaybackPhase.FAILED, errorCode = code,
+                errorMessage = message, updatedAt = System.currentTimeMillis()).toEntity())
         }
     }
 
@@ -615,7 +628,11 @@ class PlaybackRepository private constructor(
             val retainedCurrent = previous?.currentUri?.takeIf { it in queue }
             val resolvedUri = requestedCurrent ?: retainedCurrent
             val resolvedIndex = queue.slotOf(resolvedUri, position)
-            if (previous?.revision != revision) {
+            // If a damaged block forced fallback to the unique projection, the replacement can
+            // have the very same fingerprint as before. Repair blocks even in that case.
+            if (previous?.revision != revision || cached?.let {
+                    it.revision == revision && it.hash == fingerprint && it.slots != queue
+                } == true) {
                 dao.clearBlocks()
                 val blocks = PlaybackQueueStoragePolicy.encode(queue, revision)
                 if (blocks.isNotEmpty()) dao.putBlocks(blocks)
@@ -659,43 +676,6 @@ class PlaybackRepository private constructor(
                 "phaseTo" to session.phase,
             )
             revision
-        }
-    }
-
-    /** Updates runtime playback position without changing the user's stable queue revision. */
-    suspend fun updatePlaybackPosition(
-        currentUri: String?,
-        currentIndex: Int,
-        nextPreviewUri: String? = null,
-    ) {
-        val db = AppDatabase.getInstance(context)
-        db.withTransaction {
-            val stable = dao.getPlaylistState()
-            val session = dao.getSession().toModel()
-            val revision = stable?.revision ?: session.queueRevision
-            val physicalQueue = physicalQueue()
-            val physicalIndex = physicalQueue.slotOf(currentUri, currentIndex)
-            dao.upsertSession(
-                session.copy(
-                    desiredUri = currentUri ?: session.desiredUri,
-                    appliedUri = currentUri ?: session.appliedUri,
-                    queueRevision = revision,
-                    queue = emptyList(),
-                    currentIndex = physicalIndex,
-                    shuffleRound = emptyList(),
-                    nextPreviewUri = physicalQueue.successor(physicalIndex) ?: nextPreviewUri,
-                    updatedAt = System.currentTimeMillis(),
-                ).toEntity()
-            )
-            stable?.let {
-                dao.upsertPlaylistState(
-                    it.toEntity(
-                        currentUri = currentUri,
-                        currentIndex = physicalIndex,
-                        updatedAt = System.currentTimeMillis(),
-                    )
-                )
-            }
         }
     }
 

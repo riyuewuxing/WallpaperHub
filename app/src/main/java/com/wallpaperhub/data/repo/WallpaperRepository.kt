@@ -158,7 +158,9 @@ class WallpaperRepository(
         val total = uris.size
         var processed = 0
 
-        val chunks = uris.chunked(50)
+        val chunks = uris.distinct().chunked(50)
+        skipped = total - chunks.sumOf { it.size }
+        processed = skipped
         val db = AppDatabase.getInstance(context)
 
         for (chunk in chunks) {
@@ -298,7 +300,7 @@ class WallpaperRepository(
     data class LocalDirSyncResult(
         val addedImage: Int,
         val addedVideo: Int,
-        val removedMissing: Int,
+        val retainedMissing: Int,
         val skipped: Int
     ) {
         val addedTotal: Int get() = addedImage + addedVideo
@@ -362,9 +364,8 @@ class WallpaperRepository(
 
         val db = AppDatabase.getInstance(context)
         db.withTransaction {
-            if (missingLocalRecords.isNotEmpty()) {
-                dao.deleteByIds(missingLocalRecords.map { it.id })
-            }
+            // A failed mount or a transient SAF read is not a deletion request. Retain media,
+            // favorites and selection until a user explicitly removes them.
 
             if (entitiesToInsert.isNotEmpty()) {
                 val insertedIds = dao.insertAll(entitiesToInsert)
@@ -379,14 +380,10 @@ class WallpaperRepository(
             }
         }
 
-        if (missingLocalRecords.any { it.inPlaylist }) {
-            PlaybackOrderCoordinator.reconcile(context)
-        }
-
         LocalDirSyncResult(
             addedImage = addedImage,
             addedVideo = addedVideo,
-            removedMissing = missingLocalRecords.size,
+            retainedMissing = missingLocalRecords.size,
             skipped = skipped
         )
     }
@@ -693,32 +690,21 @@ class WallpaperRepository(
 
     /** 删除一条记录，并释放 URI 权限以减少系统侧累积。 */
     suspend fun delete(entity: WallpaperEntity) = withContext(Dispatchers.IO) {
-        val fresh = dao.findById(entity.id) ?: entity
-        if (fresh.inPlaylist) {
-            PlaybackOrderCoordinator.removeMembers(context, listOf(fresh))
-        }
-        val uri = Uri.parse(fresh.uri)
-        releasePersistedReadPermissionIfHeld(uri)
-        deleteOwnedLocalCopyIfNeeded(uri)
-        dao.deleteById(fresh.id)
+        deleteMany(listOf(entity))
+        Unit
     }
 
     suspend fun deleteMany(entities: List<WallpaperEntity>): Int = withContext(Dispatchers.IO) {
         if (entities.isEmpty()) return@withContext 0
-        val freshByUri = dao.findByUris(entities.map { it.uri }.distinct()).associateBy { it.uri }
-        val fresh = entities.mapNotNull { freshByUri[it.uri] }.distinctBy { it.id }
-        val playlistMembers = fresh.filter { it.inPlaylist }
-        if (playlistMembers.isNotEmpty()) {
-            PlaybackOrderCoordinator.removeMembers(context, playlistMembers)
-        }
-        fresh.forEach { entity ->
+        // A rescanned URI with a different ID is not the item behind an old selection.
+        // Never release a grant or unlink an owned file before the DB changes have committed.
+        val removed = PlaybackOrderCoordinator.deleteSelection(context, entities)
+        removed.forEach { entity ->
             val uri = Uri.parse(entity.uri)
             releasePersistedReadPermissionIfHeld(uri)
             deleteOwnedLocalCopyIfNeeded(uri)
         }
-        AppDatabase.getInstance(context).withTransaction {
-            dao.deleteByIds(fresh.map { it.id })
-        }
+        removed.size
     }
 
     suspend fun toggleFavorite(entity: WallpaperEntity) = toggleFavorites(listOf(entity))
@@ -809,9 +795,11 @@ class WallpaperRepository(
 
     private fun collectLocalImportMediaFiles(root: File): List<File> {
         val result = mutableListOf<File>()
+        val visited = HashSet<String>()
         root.walkTopDown()
             .onEnter { directory -> directory.name != ".thumbnails" &&
-                (directory == root || LocalMediaGuard.owns(root, directory)) }
+                (directory == root || LocalMediaGuard.owns(root, directory)) &&
+                runCatching { visited.add(directory.canonicalPath) }.getOrDefault(false) }
             .forEach { file ->
                 if (file.isFile && file.length() > 0 && LocalMediaGuard.owns(root, file) && isSupportedMediaFile(file)) {
                     result += file
@@ -824,7 +812,7 @@ class WallpaperRepository(
         val importDir = ensureLocalImportDir()
         val safeName = sanitizeFileName(displayName).ifBlank { "wallpaper" }
         val extension = extensionFor(displayName, mime)
-        val baseName = safeName.removeSuffix(".$extension").ifBlank { "wallpaper" }
+        val baseName = LocalMediaGuard.shortStem(safeName.removeSuffix(".$extension"))
         val target = File(importDir, "${System.currentTimeMillis()}_${UUID.randomUUID()}_$baseName.$extension")
 
         return try {
@@ -946,51 +934,6 @@ class WallpaperRepository(
             }
             if (changedPlaylistUri) PlaybackOrderCoordinator.reconcile(context)
         } catch (_: Exception) {
-        }
-    }
-
-    private suspend fun evictFolderPermissionsLru(requiredCount: Int) = withContext(Dispatchers.IO) {
-        try {
-            val resolver = context.contentResolver
-            val currentPersisted = resolver.persistedUriPermissions
-            val limit = if (android.os.Build.VERSION.SDK_INT >= 30) 512 else 128
-            val safeLimit = limit - requiredCount - 5
-
-            if (currentPersisted.size <= safeLimit) return@withContext
-
-            var excessCount = currentPersisted.size - safeLimit
-            val folderPermissions = dao.getOldestFolderPermissions()
-            if (folderPermissions.isEmpty()) return@withContext
-
-            val db = AppDatabase.getInstance(context)
-            var removedPlaylistMember = false
-
-            for (fp in folderPermissions) {
-                if (excessCount <= 0) break
-                val uri = Uri.parse(fp.uri)
-                try {
-                    resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                } catch (_: SecurityException) {
-                }
-                dao.deleteFolderPermission(fp.uri)
-
-                db.withTransaction {
-                    val all = dao.allSnapshot()
-                    val folderUriStr = fp.uri
-                    val toDelete = all.filter { entity ->
-                        entity.uri == folderUriStr ||
-                            entity.uri.startsWith(folderUriStr + "/") ||
-                            entity.uri.startsWith(folderUriStr + "%2F")
-                    }
-                    if (toDelete.any { it.inPlaylist }) removedPlaylistMember = true
-                    if (toDelete.isNotEmpty()) dao.deleteByIds(toDelete.map { it.id })
-                }
-
-                excessCount--
-            }
-            if (removedPlaylistMember) PlaybackOrderCoordinator.reconcile(context)
-        } catch (e: Exception) {
-            android.util.Log.e("WallpaperRepository", "Error evicting folder permissions LRU (" + e.javaClass.simpleName + ")")
         }
     }
 

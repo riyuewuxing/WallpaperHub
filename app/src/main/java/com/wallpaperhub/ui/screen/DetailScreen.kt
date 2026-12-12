@@ -70,6 +70,7 @@ fun DetailScreen(
     vm: DetailViewModel = viewModel(),
 ) {
     LaunchedEffect(wallpaperId) { vm.load(wallpaperId) }
+    val unavailable by vm.unavailable.collectAsStateWithLifecycle()
     val entity by vm.entity.collectAsStateWithLifecycle()
     val fileSize by vm.fileSize.collectAsStateWithLifecycle()
     val session by vm.playbackSession.collectAsStateWithLifecycle()
@@ -104,7 +105,8 @@ fun DetailScreen(
                 Modifier.fillMaxSize().padding(padding),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                if (unavailable) MissingWallpaper(onBack) { vm.load(wallpaperId) }
+                else CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
             return@Scaffold
         }

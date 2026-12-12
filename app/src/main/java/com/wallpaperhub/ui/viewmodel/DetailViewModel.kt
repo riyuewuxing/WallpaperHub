@@ -22,6 +22,9 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = (app as WallpaperHubApp).repository
     private val playbackRepo = (app as WallpaperHubApp).playbackRepository
 
+    private val _unavailable = MutableStateFlow(false)
+    val unavailable: StateFlow<Boolean> = _unavailable
+
     private val _entity = MutableStateFlow<WallpaperEntity?>(null)
     val entity: StateFlow<WallpaperEntity?> = _entity
 
@@ -42,8 +45,12 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
 
     fun load(id: String) {
         viewModelScope.launch {
-            val item = repo.findById(id)
+            _unavailable.value = false
+            val item = try { repo.findById(id) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { null }
             _entity.value = item
+            _unavailable.value = item == null
             _fileSize.value = item?.let { repo.resolveFileSize(it.uri) }
         }
     }
@@ -53,6 +60,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.toggleFavorite(e)
             _entity.value = repo.findById(e.id)
+            _unavailable.value = _entity.value == null
         }
     }
 
@@ -62,6 +70,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
             repo.togglePlaylist(e)
             val refreshed = repo.findById(e.id)
             _entity.value = refreshed
+            _unavailable.value = refreshed == null
             _events.send(
                 if (refreshed?.inPlaylist == true) "已加入播放列表"
                 else "已从播放列表移除"

@@ -1,5 +1,6 @@
 package com.wallpaperhub.data.db
 
+import androidx.room.Transaction
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -40,6 +41,7 @@ interface WallpaperDao {
     @Query("SELECT * FROM wallpapers ORDER BY addedAt DESC, id DESC LIMIT :limit OFFSET :offset")
     suspend fun allPage(limit: Int, offset: Int): List<WallpaperEntity>
 
+    @Transaction
     suspend fun allSnapshot(): List<WallpaperEntity> =
         WallpaperPageReader.readAll { limit, offset -> allPage(limit, offset) }
 
@@ -59,6 +61,7 @@ interface WallpaperDao {
     @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 ORDER BY playlistOrder ASC, id ASC LIMIT :limit OFFSET :offset")
     suspend fun playlistPage(limit: Int, offset: Int): List<WallpaperEntity>
 
+    @Transaction
     suspend fun playlistSnapshot(): List<WallpaperEntity> =
         WallpaperPageReader.readAll { limit, offset -> playlistPage(limit, offset) }
 
@@ -72,6 +75,7 @@ interface WallpaperDao {
     @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 ORDER BY addedAt DESC, id DESC LIMIT :limit OFFSET :offset")
     suspend fun canonicalPage(limit: Int, offset: Int): List<WallpaperEntity>
 
+    @Transaction
     suspend fun canonicalPlaylistSnapshot(): List<WallpaperEntity> =
         WallpaperPageReader.readAll { limit, offset -> canonicalPage(limit, offset) }
 
@@ -84,6 +88,7 @@ interface WallpaperDao {
     @Query("SELECT * FROM wallpapers WHERE uri IN (:uris)")
     suspend fun findByUriBatch(uris: List<String>): List<WallpaperEntity>
 
+    @Transaction
     suspend fun findByUris(uris: List<String>): List<WallpaperEntity> =
         uris.distinct().chunked(800).flatMap { findByUriBatch(it) }
 
@@ -133,6 +138,7 @@ interface WallpaperDao {
     @Query("DELETE FROM wallpapers WHERE id IN (:ids)")
     suspend fun deleteIdBatch(ids: List<String>): Int
 
+    @Transaction
     suspend fun deleteByIds(ids: List<String>): Int =
         ids.chunked(800).sumOf { deleteIdBatch(it) }
 

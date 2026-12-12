@@ -176,10 +176,22 @@ object PlaybackOrderCoordinator {
     }
 
     suspend fun removeMembers(context: Context, entities: List<WallpaperEntity>): Result = write(context) {
+        removeSelection(entities)
+    }
+
+    internal suspend fun deleteSelection(context: Context, entities: List<WallpaperEntity>) = write(context) {
+        val expected = entities.associate { it.uri to it.id }
+        val matched = dao.findByUris(expected.keys.toList()).filter { expected[it.uri] == it.id }
+        if (matched.any { it.inPlaylist }) removeSelection(matched)
+        check(dao.deleteByIds(matched.map { it.id }) == matched.size)
+        matched
+    }
+
+    private suspend fun Env.removeSelection(entities: List<WallpaperEntity>): Result {
         val old = dao.canonicalPlaylistSnapshot()
         val removed = entities.uris().toSet()
         val rows = old.filterNot { it.uri in removed }
-        if (old.size == rows.size) return@write snapshot()
+        if (old.size == rows.size) return snapshot()
         val previous = current(old)
         val fallback = when {
             rows.isEmpty() -> null
@@ -190,7 +202,7 @@ object PlaybackOrderCoordinator {
         }
         val plan = updateFuture(rows, settings, previous, fallback)
         old.filter { it.uri in removed }.forEach { dao.setOrder(it.id, false, 0) }
-        publish(rows, plan, changed = previous in removed)
+        return publish(rows, plan, changed = previous in removed)
     }
 
     suspend fun clearMembers(context: Context): Result = write(context) {

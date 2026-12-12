@@ -9,6 +9,14 @@ import java.io.InputStream
 import java.io.IOException
 
 class LocalMediaGuardTest {
+    @Test fun stemRespectsFilesystemByteLimitAndUnicode() {
+        for (s in listOf("爱".repeat(99), "a"+"🚀".repeat(80), "", "hello")) {
+            val name = LocalMediaGuard.shortStem(s)
+            check(name.toByteArray().size <= 180 && name.isNotBlank())
+            check(!name.last().isHighSurrogate())
+        }
+    }
+
     @get:Rule val temp = TemporaryFolder()
 
     @Test fun siblingPrefixTraversalAndRootAreNotOwned() {

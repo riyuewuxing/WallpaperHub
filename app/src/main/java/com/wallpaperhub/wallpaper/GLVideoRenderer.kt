@@ -485,6 +485,10 @@ class GLVideoRenderer(
             )
         }
 
+        if (swapSucceeded && !isTransitioning && !directVideoHandoff) {
+            (currentSource as? VideoDecoderRenderSource)?.recordSwap()
+        }
+
         if (!firstFrameReported) {
             val source = firstFrameSource
             if (
@@ -1005,12 +1009,33 @@ class GLVideoRenderer(
     class VideoDecoderRenderSource(
         private val context: Context,
         private val videoUri: android.net.Uri,
+        private val onVideoLoop: () -> Unit = {},
+        private val onDecodeFailure: () -> Unit = {},
         private val onFrameReady: () -> Unit,
     ) : RenderSource {
         internal val debugId = WallpaperDebugLog.nextId("decoder")
         internal val debugUri = WallpaperDebugLog.uri(videoUri)
         private val createdAtMs = SystemClock.elapsedRealtime()
         private var frameCount = 0L
+        private var textureNs = 0L
+        private var presentedNs = 0L
+        private var swapCount = 0L
+        private var lastSample = 0L
+
+        /** Decoded, latched and successfully swapped. Still not evidence of OEM composition. */
+        internal fun recordSwap() {
+            if (!WallpaperDebugLog.enabled || !frameAvailable || textureNs == 0L ||
+                textureNs == presentedNs || isReleased) return
+            presentedNs = textureNs
+            swapCount++
+            val now = SystemClock.elapsedRealtime()
+            if (swapCount == 1L || now - lastSample >= 2_000L) {
+                lastSample = now
+                WallpaperDebugLog.i("decoder", "frame_progress", "decoder" to debugId,
+                    "callbacks" to frameCount, "distinctSwaps" to swapCount, "textureNs" to textureNs)
+            }
+        }
+
         private var lastFrameCallbackAtMs = 0L
         @Volatile private var player: ExoPlayer? = null
         @Volatile private var playerHandler: Handler? = null
@@ -1178,7 +1203,14 @@ class GLVideoRenderer(
                         lastPlaybackState = Player.STATE_IDLE
                         lastIsPlaying = false
                         exo.addListener(object : Player.Listener {
+                            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                                if (!isReleased && reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                                    renderHandler.post { if (!isReleased) onVideoLoop() }
+                                }
+                            }
+
                             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                renderHandler.post { if (!isReleased) onDecodeFailure() }
                                 WallpaperDebugLog.e(
                                     "decoder",
                                     "player_error",
@@ -1295,6 +1327,7 @@ class GLVideoRenderer(
             try {
                 st.updateTexImage()
                 st.getTransformMatrix(stMatrix)
+                textureNs = st.timestamp
             } catch (e: Throwable) {
                 if (!isReleased) {
                     WallpaperDebugLog.e(

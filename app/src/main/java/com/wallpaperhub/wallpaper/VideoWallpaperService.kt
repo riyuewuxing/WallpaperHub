@@ -109,6 +109,8 @@ class VideoWallpaperService : WallpaperService() {
         private val videoMetaCache = mutableMapOf<String, VideoMeta>()
 
         private var consecutiveFailures = 0
+        private var failedGeneration = -1
+        private var deferredFailureSkip = false
         private var lastTransitionTime = 0L
         private val renderThread = HandlerThread("video-wallpaper-gl").apply { start() }
         private val renderHandler = Handler(renderThread.looper)
@@ -184,8 +186,11 @@ class VideoWallpaperService : WallpaperService() {
                 val listener = PowerManager.OnThermalStatusChangedListener { level ->
                     renderHandler.post {
                         if (engineDestroyed) return@post
-                        thermalSevere = level >= PowerManager.THERMAL_STATUS_SEVERE
+                        val severe = level >= PowerManager.THERMAL_STATUS_SEVERE
+                        if (thermalSevere == severe) return@post
+                        thermalSevere = severe
                         applyPowerSaveStateLocked()
+                        if (severe) pauseRotateLocked("thermal") else resumeRotateLocked()
                     }
                 }
                 pm.addThermalStatusListener(listener)
@@ -333,8 +338,7 @@ class VideoWallpaperService : WallpaperService() {
         private fun startContinuousRedrawIfNeeded() {
             android.view.Choreographer.getInstance().removeFrameCallback(redrawRunnable)
             lastRedrawCallbackAtMs = 0L
-            if (!redrawAllowed()
-            ) {
+            if (!redrawAllowed()) {
                 return
             }
             renderer?.draw()
@@ -468,9 +472,11 @@ class VideoWallpaperService : WallpaperService() {
         override fun onSensorChanged(event: android.hardware.SensorEvent?) {
             if (event == null) return
             if (event.sensor.type == android.hardware.Sensor.TYPE_ROTATION_VECTOR) {
+                val sample = event.values.copyOf()
                 renderHandler.post {
-                    renderer?.currentSource?.updateSensor(event.values)
-                    renderer?.nextSource?.updateSensor(event.values)
+                    if (thermalSevere || !outputReady()) return@post
+                    renderer?.currentSource?.updateSensor(sample)
+                    renderer?.nextSource?.updateSensor(sample)
                     val current = renderer?.currentSource
                     val next = renderer?.nextSource
                     if ((current is MultiLayerParallaxSource || next is MultiLayerParallaxSource) &&
@@ -708,6 +714,8 @@ class VideoWallpaperService : WallpaperService() {
                             playlistQueue = emptyList()
                             queueController?.setQueue(emptyList(), currentUri = null, resetHistory = true)
                             currentIndex = -1
+                            boundRevision = state.revision
+                            loadJob?.cancel()
                             scheduleRotateLocked()
                         } else {
                             val current = state.currentUri
@@ -1377,7 +1385,8 @@ class VideoWallpaperService : WallpaperService() {
                     playlistQueue = queue.ifEmpty { listOf(startEntry) }
                     val force = isForceRestartPending
                     isForceRestartPending = false
-                    val shouldRestart = force || previousUri != startUri
+                    val shouldRestart = force || previousUri != queue[slot].uri ||
+                        playGeneration == failedGeneration
                     WallpaperDebugLog.i(
                         "engine",
                         "queue_apply_on_render_thread",
@@ -1399,7 +1408,7 @@ class VideoWallpaperService : WallpaperService() {
                     ).also { queueController = it }
                     controller.setMode(settings.playbackMode.toQueueMode())
                     if (force) {
-                        controller.restartRound(newUris, startUri.toString())
+                        controller.setQueue(newUris, startUri.toString(), resetHistory = true, position = slot)
                     } else {
                         controller.setQueue(
                             newQueue = newUris,
@@ -1588,7 +1597,6 @@ class VideoWallpaperService : WallpaperService() {
                         }
                         if (bitmap == null) {
                             Log.w(TAG, "无法解码静态图片，跳到下一项：${WallpaperDebugLog.uri(entry.uri)}")
-                            consecutiveFailures++
                             WallpaperDebugLog.e(
                                 "engine",
                                 if (isPreview) "system_preview_static_decode_failed" else "static_decode_failed",
@@ -1598,19 +1606,9 @@ class VideoWallpaperService : WallpaperService() {
                                 "target" to WallpaperDebugLog.uri(entry.uri),
                                 "elapsedMs" to SystemClock.elapsedRealtime() - switchStartedAt,
                             )
-                            pendingFrameUri = null
-                            if (commandId != null) {
-                                failPlaybackCommandIfPresent(commandId, "media_unavailable", "图片不可读取，请检查文件或授权")
-                                pendingCommandId = null
-                            } else if (!isPreview && consecutiveFailures < playlistQueue.size && outputReady()) {
-                                // Bounded escape; bypass gesture debounce without recursively advancing.
-                                renderHandler.postDelayed({
-                                    if (currentGen == playGeneration && outputReady()) advanceToNextLocked()
-                                }, 550L)
-                            }
+                            failedSourceLocked(entry, currentGen, "media_unavailable")
                             return@post
                         }
-                        consecutiveFailures = 0
                         val source = GLVideoRenderer.StaticRenderSource(bitmap)
                         transitionToSource(source)
                         WallpaperDebugLog.i(
@@ -1637,10 +1635,25 @@ class VideoWallpaperService : WallpaperService() {
                         var generationMismatchLogged = false
                         val source = GLVideoRenderer.VideoDecoderRenderSource(
                             this@VideoWallpaperService,
-                            entry.uri
+                            entry.uri,
+                            onVideoLoop = {
+                                if (currentGen == playGeneration &&
+                                    WallpaperVisibilityPolicy.shouldAdvanceAtVideoBoundary(
+                                        allowVideoLocked(), isPreview,
+                                        pendingFrameUri != null || pendingCommandId != null,
+                                        settings.rotateIntervalSeconds, playlistQueue.size,
+                                    )
+                                ) {
+                                    WallpaperDebugLog.i("engine", "video_end_advance", "engine" to engineId)
+                                    advanceToNextLocked()
+                                }
+                            },
+                            onDecodeFailure = { failedSourceLocked(entry, currentGen, "decoder_failed") },
                         ) {
-                            if (currentGen == playGeneration && outputReady() &&
-                                (allowVideoLocked() || pendingFrameUri == entry.uri.toString() &&
+                            if (currentGen == playGeneration && currentGen != failedGeneration && outputReady() &&
+                                (WallpaperVisibilityPolicy.canPresentMotion(
+                                    allowVideoLocked(), entry.type == WallpaperType.VIDEO, hasFrame = true,
+                                ) || pendingFrameUri == entry.uri.toString() &&
                                     renderer?.isAwaitingFirstFrame == true)
                             ) {
                                 renderer?.draw()
@@ -1721,11 +1734,13 @@ class VideoWallpaperService : WallpaperService() {
             } else {
                 "runtime:${entry.uri}:$playGeneration"
             }
+            val armedGeneration = playGeneration
             currentRenderer.awaitFirstFrame(
                 source = source,
                 requestId = requestId,
                 listener = confirmed@{
-                    if (engineDestroyed || currentRenderer !== renderer || !outputReady() ||
+                    if (armedGeneration != playGeneration || armedGeneration == failedGeneration ||
+                        engineDestroyed || currentRenderer !== renderer || !outputReady() ||
                         currentEntryLocked()?.uri != entry.uri || pendingFrameUri != entry.uri.toString()
                     ) return@confirmed
                     consecutiveFailures = 0
@@ -1789,7 +1804,10 @@ class VideoWallpaperService : WallpaperService() {
                         commitRuntimePosition(entry)
                     }
                 },
-                onFailed = { code ->
+                onFailed = failed@{ code ->
+                    if (armedGeneration != playGeneration || armedGeneration == failedGeneration ||
+                        currentRenderer !== renderer || !outputReady() || pendingFrameUri != entry.uri.toString()
+                    ) return@failed
                     WallpaperDebugLog.w(
                         "engine",
                         "first_frame_confirmation_failed",
@@ -1841,10 +1859,7 @@ class VideoWallpaperService : WallpaperService() {
                             }
                         }
                     } else {
-                        if (pendingFrameUri == entry.uri.toString()) pendingFrameUri = null
-                        failPlaybackCommandIfPresent(commandId, code, "Target source could not be prepared")
-                        if (commandId == pendingCommandId) pendingCommandId = null
-                        renderHandler.post { scheduleRotateLocked() }
+                        failedSourceLocked(entry, armedGeneration, code)
                     }
                 },
             )
@@ -1869,7 +1884,8 @@ class VideoWallpaperService : WallpaperService() {
                 playbackRepository.markRuntimeApplied(
                     uri = entry.uri.toString(),
                     currentIndex = runtimeIndex,
-                    nextPreviewUri = orderedQueue.getOrNull((runtimeIndex + 1) % orderedQueue.size),
+                    nextPreviewUri = if (orderedQueue.isEmpty()) null else
+                        orderedQueue[(runtimeIndex + 1) % orderedQueue.size],
                     expectedRevision = revision,
                 )
             }
@@ -2010,7 +2026,12 @@ class VideoWallpaperService : WallpaperService() {
             renderer?.setCropTransform(transform)
         }
 
-        private fun decodeBitmap(uri: Uri, reqWidth: Int, reqHeight: Int): Bitmap? {
+        private fun decodeBitmap(uri: Uri, reqWidth: Int, reqHeight: Int): Bitmap? =
+            try { decodeBitmapUnchecked(uri, reqWidth, reqHeight) }
+            catch (_: Exception) { null }
+            catch (_: OutOfMemoryError) { null }
+
+        private fun decodeBitmapUnchecked(uri: Uri, reqWidth: Int, reqHeight: Int): Bitmap? {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 try {
                     val source = ImageDecoder.createSource(
@@ -2040,6 +2061,7 @@ class VideoWallpaperService : WallpaperService() {
             resolver.openInputStream(uri)?.use { input ->
                 BitmapFactory.decodeStream(input, null, bounds)
             } ?: return null
+            if (bounds.outHeight <= 0 || bounds.outWidth <= 0) return null
             val options = BitmapFactory.Options().apply {
                 inSampleSize = calculateInSampleSize(bounds, reqWidth, reqHeight)
             }
@@ -2059,7 +2081,7 @@ class VideoWallpaperService : WallpaperService() {
             if (height > reqHeight || width > reqWidth) {
                 val halfHeight = height / 2
                 val halfWidth = width / 2
-                while (halfHeight / inSampleSize >= reqHeight &&
+                while (halfHeight / inSampleSize >= reqHeight ||
                     halfWidth / inSampleSize >= reqWidth
                 ) {
                     inSampleSize *= 2
@@ -2090,7 +2112,12 @@ class VideoWallpaperService : WallpaperService() {
                 "pendingFrame" to WallpaperDebugLog.uri(pendingFrameUri),
             )
             lastTransitionTime = now
-            if (playlistQueue.size <= 1) {
+            if (playlistQueue.isEmpty()) {
+                failPlaybackCommandIfPresent(commandId, "empty_queue", "播放列表为空")
+                pendingCommandId = null
+                return
+            }
+            if (playlistQueue.size == 1) {
                 if (commandId != null) {
                     val currentSource = renderer?.currentSource
                     currentEntryLocked()?.let { entry ->
@@ -2104,7 +2131,8 @@ class VideoWallpaperService : WallpaperService() {
             }
             val nextUri = queueController?.next()
             if (nextUri == null) {
-                failPlaybackCommandIfPresent(commandId, "empty_queue", "Playback queue is empty")
+                failPlaybackCommandIfPresent(commandId, "empty_queue", "播放列表为空")
+                pendingCommandId = null
                 return
             }
             currentIndex = queueController?.index() ?: playlistQueue.indexOfFirst { it.uri.toString() == nextUri }
@@ -2128,7 +2156,8 @@ class VideoWallpaperService : WallpaperService() {
             lastTransitionTime = now
             val previousUri = queueController?.previous()
             if (previousUri == null) {
-                failPlaybackCommandIfPresent(commandId, "empty_queue", "Playback queue is empty")
+                failPlaybackCommandIfPresent(commandId, "empty_queue", "播放列表为空")
+                pendingCommandId = null
                 scheduleRotateLocked(resetDeadline = false)
                 return
             }
@@ -2142,7 +2171,7 @@ class VideoWallpaperService : WallpaperService() {
             rotateRunnable = null
             cancelHiddenCatchUpLocked()
 
-            if (playlistQueue.size <= 1) {
+            if (!outputReady() || thermalSevere || playGeneration == failedGeneration || playlistQueue.size <= 1) {
                 rotationTimer.clear()
                 return
             }
@@ -2194,6 +2223,12 @@ class VideoWallpaperService : WallpaperService() {
 
             val delayMs = rotationTimer.resumeDelay(now, intervalMs)
             val task = Runnable {
+                if (!outputReady() || thermalSevere ||
+                    !WallpaperVisibilityPolicy.isActuallyVisible(visible, isScreenOn)
+                ) {
+                    pauseRotateLocked("lifecycle_changed")
+                    return@Runnable
+                }
                 rotationTimer.fired()
                 WallpaperDebugLog.i(
                     "engine",
@@ -2308,7 +2343,9 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         private fun catchUpRotationBeforeResumeLocked(reason: String): Boolean {
-            if (!WallpaperVisibilityPolicy.isActuallyVisible(visible, isScreenOn) || playlistQueue.size <= 1) return false
+            if (thermalSevere || !outputReady() || playGeneration == failedGeneration ||
+                !WallpaperVisibilityPolicy.isActuallyVisible(visible, isScreenOn) || playlistQueue.size <= 1
+            ) return false
             if (PlaybackConfirmationPolicy.shouldHoldRotation(pendingCommandId, pendingFrameUri)) return false
             val now = SystemClock.elapsedRealtime()
             if (!rotationTimer.isOverdue(now)) return false
@@ -2325,15 +2362,60 @@ class VideoWallpaperService : WallpaperService() {
             return true
         }
 
+        /** A corrupt URI may fail before or after a first-frame confirmation. Never loop on it,
+         * silently confirm it, or let a stale timeout advance a later command. */
+        private fun failedSourceLocked(entry: PlaylistEntry, generation: Int, code: String) {
+            if (generation != playGeneration || generation == failedGeneration ||
+                currentEntryLocked()?.uri != entry.uri || engineDestroyed) return
+            failedGeneration = generation
+            consecutiveFailures++
+            rotateRunnable?.let { renderHandler.removeCallbacks(it) }
+            rotateRunnable = null
+            rotationTimer.clear()
+            pendingFrameUri = null
+            val id = pendingCommandId
+            val message = "无法播放这项壁纸，请检查文件、读取权限或视频格式。"
+            if (id != null) {
+                failPlaybackCommandIfPresent(id, code, message)
+                pendingCommandId = null
+            } else if (!isPreview) {
+                val revision = boundRevision
+                positionWrites.trySend {
+                    playbackRepository.markRuntimeFailure(entry.uri.toString(), revision, code, message)
+                }
+                if (consecutiveFailures < playlistQueue.size) {
+                    deferredFailureSkip = true
+                    renderHandler.postDelayed({
+                        if (generation == playGeneration && deferredFailureSkip && outputReady() &&
+                            !thermalSevere && WallpaperVisibilityPolicy.isActuallyVisible(visible, isScreenOn)
+                        ) {
+                            deferredFailureSkip = false
+                            advanceToNextLocked()
+                        }
+                    }, 550L)
+                }
+            }
+        }
+
         private fun resumeRotateLocked() {
             if (!WallpaperVisibilityPolicy.isActuallyVisible(visible, isScreenOn)) return
             cancelHiddenCatchUpLocked()
-            scheduleRotateLocked(resetDeadline = false)
+            if (deferredFailureSkip && outputReady() && !thermalSevere) {
+                renderHandler.postDelayed({
+                    if (deferredFailureSkip && outputReady() && !thermalSevere &&
+                        WallpaperVisibilityPolicy.isActuallyVisible(visible, isScreenOn)
+                    ) {
+                        deferredFailureSkip = false
+                        advanceToNextLocked()
+                    }
+                }, 550L)
+            } else scheduleRotateLocked(resetDeadline = false)
         }
 
         private fun releasePlayerLocked() {
             val previousGeneration = playGeneration
             playGeneration++
+            deferredFailureSkip = false
             WallpaperDebugLog.d(
                 "engine",
                 "legacy_player_release",
@@ -2431,7 +2513,8 @@ class VideoWallpaperService : WallpaperService() {
                 playbackRepository.updateRequestedPosition(
                     currentUri = startUri.toString(),
                     currentIndex = runtimeIndex,
-                    nextPreviewUri = orderedQueue.getOrNull((runtimeIndex + 1) % orderedQueue.size),
+                    nextPreviewUri = if (orderedQueue.isEmpty()) null else
+                        orderedQueue[(runtimeIndex + 1) % orderedQueue.size],
                     expectedRevision = revision,
                 )
             }

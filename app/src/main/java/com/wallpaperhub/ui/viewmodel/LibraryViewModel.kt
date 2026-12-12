@@ -483,8 +483,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
             val result = repo.syncLocalImportDir()
             val autoAdded = autoAddNewImports(before)
             _localCopyStats.value = repo.localCopyStats()
-            if (showMessage && (result.addedTotal > 0 || result.removedMissing > 0)) {
-                _events.send("已同步复制保存目录：新增 ${result.addedTotal} 项，自动加入轮播 $autoAdded 项，移除失效 ${result.removedMissing} 项")
+            if (showMessage && (result.addedTotal > 0 || result.retainedMissing > 0)) {
+                _events.send("已同步复制保存目录：新增 ${result.addedTotal} 项，自动加入轮播 $autoAdded 项，暂不可用但已保留 ${result.retainedMissing} 项")
             }
         }
     }

@@ -17,6 +17,14 @@ internal object WallpaperVisibilityPolicy {
     ): Boolean = !destroyed && surfaceReady && isActuallyVisible(visible, screenOn) &&
         !thermalSevere && (!powerSave || optIn)
 
+    /** Continuous frames and one bounded poster preparation are deliberately different paths. */
+    fun canPresentMotion(mayPlay: Boolean, video: Boolean, hasFrame: Boolean): Boolean =
+        mayPlay && video && hasFrame
+
+    fun shouldAdvanceAtVideoBoundary(
+        mayPlay: Boolean, preview: Boolean, pending: Boolean, interval: Int, queueSize: Int,
+    ): Boolean = mayPlay && !preview && !pending && interval == 0 && queueSize > 1
+
     fun shouldPauseVideoDecoder(screenOn: Boolean, powerSave: Boolean): Boolean =
         !screenOn || powerSave
 
