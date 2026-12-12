@@ -94,12 +94,14 @@ import com.wallpaperhub.ui.designsystem.WallpaperTokens
 import com.wallpaperhub.ui.designsystem.mediaSummary
 import com.wallpaperhub.ui.viewmodel.LibraryViewModel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryV1(
     onOpenDetail: (String) -> Unit,
     vm: LibraryViewModel = viewModel(),
+    onSceneBusyChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val items by vm.libraryWallpapers.collectAsStateWithLifecycle()
@@ -120,6 +122,14 @@ fun LibraryV1(
     var jumpToCurrentRequested by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
+    val busyCallback by androidx.compose.runtime.rememberUpdatedState(onSceneBusyChange)
+    // Pointer UP is not the end of a fling. Also honor keyboard/accessibility scrolls.
+    LaunchedEffect(gridState) {
+        try {
+            androidx.compose.runtime.snapshotFlow { gridState.isScrollInProgress }
+                .collect { busyCallback(it) }
+        } finally { busyCallback(false) }
+    }
     val scope = rememberCoroutineScope()
 
     val picker = rememberLauncherForActivityResult(
@@ -132,7 +142,9 @@ fun LibraryV1(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri: Uri? -> vm.importFolderCopied(uri) }
 
-    val selected = remember(items, selectedIds) { items.filter { it.id in selectedIds } }
+    val selected = remember(items, selectedIds) {
+        if (selectedIds.isEmpty()) emptyList() else items.filter { it.id in selectedIds }
+    }
     val current = remember(allItems, session.appliedUri) {
         session.appliedUri?.let { uri -> allItems.firstOrNull { it.uri == uri } }
     }

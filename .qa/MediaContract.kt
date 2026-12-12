@@ -14,6 +14,10 @@ import com.wallpaperhub.wallpaper.*
 import com.wallpaperhub.ui.library.*
 import java.io.File
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.Dispatchers
+import com.wallpaperhub.ui.designsystem.ThumbnailAssetStore
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -121,6 +125,42 @@ class MediaContract {
             " visual="+visual.groups.size+" unreadable="+visual.failed+" reused="+visual.reused+" unchanged=40")
         Unit
     }
+    @Test fun repeatedTilesAndSourceChange() = runBlocking {
+        checkSynthetic()
+        val store=ThumbnailAssetStore.get(app)
+        val video=dao.findById("fixture-1")!!
+        val start=SystemClock.elapsedRealtime()
+        val all=List(12) { async(Dispatchers.Default) { checkNotNull(store.resolve(video)) } }.awaitAll()
+        assertEquals(1,all.distinct().size)
+        val tile=all.first()
+        assertTrue(tile.name.matches(Regex("v5-[a-f0-9]{64}\\.webp")))
+        assertTrue(android.graphics.BitmapFactory.decodeFile(tile.path).width>0)
+        val elapsed=SystemClock.elapsedRealtime()-start
+        val test=File(app.cacheDir,"changed-preview.png")
+        val record=dao.findById("fixture-3")!!.copy(id="repeat/01",uri=Uri.fromFile(test).toString())
+        fun writeSample(color:Int,width:Int) {
+            val image=android.graphics.Bitmap.createBitmap(width,64,android.graphics.Bitmap.Config.ARGB_8888)
+            image.eraseColor(color)
+            test.outputStream().use { check(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)) }
+            image.recycle()
+        }
+        writeSample(0xffff0000.toInt(),120)
+        val first=checkNotNull(store.resolve(record))
+        val time=test.lastModified()
+        writeSample(0xff0000ff.toInt(),168)
+        check(test.setLastModified(time+5000L))
+        val second=checkNotNull(store.resolve(record))
+        assertNotEquals(first,second)
+        assertEquals(second,store.resolve(record.copy(isFavorite=true,name="renamed")))
+        assertNotEquals(second,store.resolve(record.copy(id="repeat01")))
+        val red=android.graphics.BitmapFactory.decodeFile(first.path).getPixel(1,1)
+        val blue=android.graphics.BitmapFactory.decodeFile(second.path).getPixel(1,1)
+        check(android.graphics.Color.red(red)>230 && android.graphics.Color.blue(blue)>230)
+        assertTrue(tile.parentFile!!.listFiles()!!.none { it.extension=="tmp" })
+        Log.i("WPH_EXTRA","thumbnail: 12 requests -> one file in "+elapsed+"ms; URI unchanged, red -> blue without cache collision")
+        Unit
+    }
+
     @Test fun relocateWithoutLosingPositions() = runBlocking {
         checkSynthetic()
         repo.migrateInternalToExternal()

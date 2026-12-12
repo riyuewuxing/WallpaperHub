@@ -137,6 +137,7 @@ fun AppNavigation(profile: ThemeProfile, themeVm: ThemeViewModel) {
                                 nav.navigate(Routes.detail(it))
                             },
                             vm = libraryVm,
+                            onSceneBusyChange = { sceneBusy = it },
                         )
                     }
                     composable(Routes.FLOW) {

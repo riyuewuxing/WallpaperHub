@@ -14,58 +14,50 @@ import com.wallpaperhub.data.media.MediaSourceStampReader
 import com.wallpaperhub.data.model.WallpaperType
 import com.wallpaperhub.wallpaper.PrivateFileUriHelper
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import com.wallpaperhub.data.repo.LocalMediaGuard
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 
 /** Small rebuildable disk assets for gallery tiles. Original media stays authoritative. */
 internal class ThumbnailAssetStore private constructor(private val appContext: Context) {
-    private val generationSlots = Semaphore(2)
+    private val work = ThumbnailWork()
     private val generationsSinceTrim = AtomicInteger(0)
-    private val legacyCleanupDone = AtomicBoolean(false)
+    private val trimming = AtomicBoolean(false)
     private val root = File(appContext.cacheDir, "wallpaper_thumbnails_v4")
-    private val legacyRoot = File(appContext.cacheDir, "wallpaper_thumbnails_v3")
 
     suspend fun resolve(entity: WallpaperEntity): File? = withContext(Dispatchers.IO) {
-        cleanupLegacyOnce()
+        if (!LocalMediaGuard.ownsWithoutAliases(appContext.cacheDir, root)) return@withContext null
         // Internal thumbnail extraction should retain a real file:// URI when one exists. Converting
         // private files to FileProvider content:// is useful for external consumers, but it makes
         // MediaMetadataRetriever depend on a descriptor path even though the real file is available.
         val rawUri = Uri.parse(entity.uri)
         val uri = if (rawUri.scheme == "file") rawUri else PrivateFileUriHelper.safeUri(appContext, rawUri)
         val stamp = MediaSourceStampReader.read(appContext, uri)
-        val id = safeId(entity.id)
-        val target = File(root, "$id.webp")
-        val meta = File(root, "$id.meta")
-        val signature = signatureFor(entity, stamp.sizeBytes, stamp.revisionStamp)
-
-        if (isFresh(target, meta, signature)) {
-            touch(target)
-            return@withContext target
-        }
-
-        generationSlots.withPermit {
-            if (isFresh(target, meta, signature)) {
-                touch(target)
-                return@withPermit target
-            }
-
+        val key = ThumbnailWork.key(entity, stamp)
+        val target = File(root, "$key.webp")
+        fun hit(): File? = target.takeIf {
+            it.isFile && it.length() > 0L && LocalMediaGuard.ownsWithoutAliases(root, it)
+        }?.also(::touch)
+        // Unknown stamps are not a durable cache key, and a missing media source is not a cache hit.
+        if (stamp.revisionStamp == 0L && stamp.sizeBytes <= 0L) return@withContext null
+        work.obtain(key, ::hit) {
+            currentCoroutineContext().ensureActive()
             root.mkdirs()
             val bitmap = when (entity.type) {
                 WallpaperType.STATIC -> decodeStatic(uri)
                 WallpaperType.VIDEO -> decodeVideo(uri, entity)
-            } ?: return@withPermit null
+            } ?: return@obtain null
 
-            val tempTarget = File(root, "$id.${System.nanoTime()}.tmp")
-            val tempMeta = File(root, "$id.${System.nanoTime()}.meta.tmp")
+            val tempTarget = File(root, "$key.${System.nanoTime()}.tmp")
             try {
+                currentCoroutineContext().ensureActive()
                 tempTarget.outputStream().buffered().use { output ->
                     @Suppress("DEPRECATION")
                     val format = if (Build.VERSION.SDK_INT >= 30) {
@@ -75,18 +67,16 @@ internal class ThumbnailAssetStore private constructor(private val appContext: C
                     }
                     check(bitmap.compress(format, 82, output))
                 }
-                tempMeta.writeText(signature, Charsets.UTF_8)
-
-                replaceAtomically(tempTarget, target)
-                replaceAtomically(tempMeta, meta)
-                touch(target)
+                currentCoroutineContext().ensureActive()
+                // A replaced source must never inherit the bytes of the old one. Publish a single
+                // immutable file with the source version in its path, including for Coil's cache.
+                if (MediaSourceStampReader.read(appContext, uri) != stamp || tempTarget.length() <= 0L)
+                    return@obtain null
+                if (!tempTarget.renameTo(target)) return@obtain hit()
                 maybeTrimCache()
-                target.takeIf { it.isFile && it.length() > 0L }
-            } catch (_: Exception) {
-                tempTarget.delete()
-                tempMeta.delete()
-                null
+                hit()
             } finally {
+                tempTarget.delete()
                 bitmap.recycle()
             }
         }
@@ -250,69 +240,42 @@ internal class ThumbnailAssetStore private constructor(private val appContext: C
         runCatching { appContext.contentResolver.openInputStream(uri) }.getOrNull()
     }
 
-    private fun isFresh(target: File, meta: File, expectedSignature: String): Boolean {
-        if (!target.isFile || target.length() <= 0L || !meta.isFile) return false
-        val actual = runCatching { meta.readText(Charsets.UTF_8) }.getOrNull() ?: return false
-        return actual == expectedSignature
-    }
-
-    private fun signatureFor(entity: WallpaperEntity, size: Long, revision: Long): String {
-        val payload = buildString {
-            append(entity.uri)
-            append('|').append(size)
-            append('|').append(revision)
-            append('|').append(entity.type.name)
-            append('|').append(entity.width ?: -1)
-            append('x').append(entity.height ?: -1)
-            append('|').append(entity.duration ?: -1L)
-        }
-        return MessageDigest.getInstance("SHA-256")
-            .digest(payload.toByteArray(Charsets.UTF_8))
-            .take(12)
-            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-    }
-
-    private fun replaceAtomically(source: File, target: File) {
-        if (target.exists() && !target.delete()) error("Unable to replace thumbnail cache file")
-        if (!source.renameTo(target)) {
-            source.copyTo(target, overwrite = true)
-            source.delete()
-        }
-    }
-
     private fun touch(file: File) {
-        runCatching { file.setLastModified(System.currentTimeMillis()) }
-    }
-
-    private fun cleanupLegacyOnce() {
-        if (!legacyCleanupDone.compareAndSet(false, true)) return
-        runCatching { if (legacyRoot.exists()) legacyRoot.deleteRecursively() }
+        val now = System.currentTimeMillis()
+        if (now - file.lastModified() >= 30 * 60_000L) runCatching { file.setLastModified(now) }
     }
 
     private fun maybeTrimCache() {
-        if (generationsSinceTrim.incrementAndGet() < TRIM_EVERY_GENERATIONS) return
-        generationsSinceTrim.set(0)
-        trimCache()
+        if (generationsSinceTrim.incrementAndGet() < TRIM_EVERY_GENERATIONS ||
+            !trimming.compareAndSet(false, true)) return
+        try {
+            generationsSinceTrim.set(0)
+            trimCache()
+        } finally { trimming.set(false) }
     }
 
     private fun trimCache() {
+        // Do not call stat repeatedly inside a sort comparator. Old v4 thumbnails are disposable
+        // too; let them age out under the same limit instead of wiping the user's entire cache.
         val files = root.listFiles()?.filter { it.isFile && it.extension == "webp" }.orEmpty()
         var totalBytes = files.sumOf(File::length)
         if (files.size <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) return
-
-        var remainingFiles = files.size
-        for (file in files.sortedBy(File::lastModified)) {
-            if (remainingFiles <= TARGET_CACHE_FILES && totalBytes <= TARGET_CACHE_BYTES) break
+        var remaining = files.size
+        val ordered = files.map { it to it.lastModified() }.sortedBy { it.second }
+        for ((file, _) in ordered) {
+            if (remaining <= TARGET_CACHE_FILES && totalBytes <= TARGET_CACHE_BYTES) break
+            if (!LocalMediaGuard.ownsWithoutAliases(root, file)) continue
             val bytes = file.length()
             if (file.delete()) {
-                File(root, "${file.nameWithoutExtension}.meta").delete()
+                if (!file.name.startsWith("v5-")) {
+                    val oldIndex = File(root, "${file.nameWithoutExtension}.meta")
+                    if (LocalMediaGuard.ownsWithoutAliases(root, oldIndex)) oldIndex.delete()
+                }
                 totalBytes -= bytes
-                remainingFiles--
+                remaining--
             }
         }
     }
-
-    private fun safeId(id: String): String = id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(80)
 
     companion object {
         const val TRIM_EVERY_GENERATIONS = 32

@@ -72,7 +72,7 @@ assert m.mean[0]>12 and m.stddev[0]>6
 PY
 adb shell am instrument -w -e class com.wallpaperhub.PublicFixture com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee out/fixture.log
 grep -q 'OK (1 test)' out/fixture.log
-for m in mediaAndProtectedDeletion relocateWithoutLosingPositions realPersistentCoordinator afterRealPersistentProcessDeath; do
+for m in mediaAndProtectedDeletion repeatedTilesAndSourceChange relocateWithoutLosingPositions realPersistentCoordinator afterRealPersistentProcessDeath; do
   timeout 180s adb shell am instrument -w -e synthetic yes -e class "com.wallpaperhub.MediaContract#$m" com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$m.txt" || echo "$m timed out" >>out/fail.txt
   adb logcat -d -s WPH_EXTRA WPH_TRACE >out/$m.traces.txt
   grep -q 'OK (1 test)' "out/$m.txt" || echo "$m failed" >>out/fail.txt

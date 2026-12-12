@@ -28,10 +28,10 @@ internal fun CachedWallpaperTileImage(
     modifier: Modifier = Modifier,
 ) {
     val store = remember(context) { ThumbnailAssetStore.get(context) }
-    var model by remember(entity.id, entity.uri, entity.type) { mutableStateOf<Any?>(null) }
-    var loading by remember(entity.id, entity.uri, entity.type) { mutableStateOf(true) }
-    var failed by remember(entity.id, entity.uri, entity.type) { mutableStateOf(false) }
-    LaunchedEffect(entity.id, entity.uri, entity.type) {
+    var model by remember(entity.id, entity.uri, entity.type, entity.width, entity.height, entity.duration) { mutableStateOf<Any?>(null) }
+    var loading by remember(entity.id, entity.uri, entity.type, entity.width, entity.height, entity.duration) { mutableStateOf(true) }
+    var failed by remember(entity.id, entity.uri, entity.type, entity.width, entity.height, entity.duration) { mutableStateOf(false) }
+    LaunchedEffect(entity.id, entity.uri, entity.type, entity.width, entity.height, entity.duration) {
         val cached = try { store.resolve(entity) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) { null }

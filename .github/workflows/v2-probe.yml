@@ -2,7 +2,7 @@ name: Public isolated motion and DB fixtures
 
 on:
   push:
-    branches: [ci/v2-astra-full-upgrade-20261212]
+    branches: [ci/v2-astra-autonomous-evolution-20261213]
     paths:
       - .github/workflows/v2-probe.yml
       - .qa/testprobe
@@ -25,6 +25,8 @@ jobs:
     steps:
       - name: Checkout clean public repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: JDK 17
         uses: actions/setup-java@v4
