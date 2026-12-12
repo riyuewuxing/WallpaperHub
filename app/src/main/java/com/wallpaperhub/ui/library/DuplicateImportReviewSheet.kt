@@ -58,6 +58,7 @@ fun DuplicateImportReviewSheet(
     var previewEntity by remember { mutableStateOf<WallpaperEntity?>(null) }
 
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+        com.wallpaperhub.ui.theme.MatchSheetSystemBars()
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),

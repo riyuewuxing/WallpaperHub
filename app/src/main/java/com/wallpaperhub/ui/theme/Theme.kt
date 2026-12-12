@@ -7,7 +7,12 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import android.os.Build
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -209,5 +214,27 @@ fun WallpaperHubTheme(
             shapes = GalleryShapes,
             content = content,
         )
+    }
+}
+
+/**
+ * ModalBottomSheet owns another window. Its default icon mode follows the device theme, not
+ * this app's independent palette. API 24/25 only support white navigation icons, so a light
+ * sheet needs a local dark backdrop there. The activity and system settings are untouched.
+ */
+@Composable
+internal fun MatchSheetSystemBars() {
+    val sheet = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    val lightScene = LocalWallpaperVisuals.current.textPrimary.luminance() < .35f
+    val lightSheet = MaterialTheme.colorScheme.surfaceContainerLow.luminance() > .35f
+    SideEffect {
+        val controller = WindowCompat.getInsetsController(sheet, sheet.decorView)
+        controller.isAppearanceLightStatusBars = lightScene
+        if (Build.VERSION.SDK_INT >= 26) {
+            controller.isAppearanceLightNavigationBars = lightSheet
+        } else {
+            @Suppress("DEPRECATION")
+            sheet.navigationBarColor = if (lightSheet) 0xFF20292D.toInt() else android.graphics.Color.TRANSPARENT
+        }
     }
 }
