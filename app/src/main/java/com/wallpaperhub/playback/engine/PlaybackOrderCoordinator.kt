@@ -5,7 +5,7 @@ import androidx.room.withTransaction
 import com.wallpaperhub.data.db.AppDatabase
 import com.wallpaperhub.data.db.OrderPatch
 import com.wallpaperhub.data.db.PlanRules
-import com.wallpaperhub.playback.model.PlaybackPhase
+import com.wallpaperhub.data.db.MixSummary
 import com.wallpaperhub.data.db.WallpaperEntity
 import com.wallpaperhub.data.repo.PlaybackRepository
 import com.wallpaperhub.data.repo.PlaybackRuntimePolicy
@@ -245,7 +245,33 @@ object PlaybackOrderCoordinator {
         return publish(rows, plan, changed = previous in removed)
     }
 
+    internal suspend fun previewMix(context: Context, mix: MixSummary): MixOffer = write(context) {
+        val rows = MixLibrary(db).resolve(mix)
+        MixPolicy.offer(mix, rows, settings.planRules(), repo.playlistRevision())
+    }
+
+    /** Resolve again *inside* the switch. A count or a remembered UI list is not authority. */
+    internal suspend fun activateMix(context: Context, offer: MixOffer): Result = write(context) {
+        val library = MixLibrary(db)
+        val rows = library.resolve(offer.mix)
+        if (rows.isEmpty() || MixPolicy.offer(offer.mix, rows, settings.planRules(),
+                repo.playlistRevision()) != offer) throw MixChanged()
+        val session = repo.getSession()
+        if (!PlaybackRuntimePolicy.canCommitRuntimePosition(session.commandId, session.phase)) throw PlaybackBusy()
+        val anchor = current(rows)
+        val plan = fresh(rows, anchor, settings)
+        check(plan.slots.size.toLong() == offer.positions)
+        // Read the target first: if restoring "previous", swapping A/B is reversible too.
+        val oldIds = dao.activeIds().toSet()
+        if (oldIds.isNotEmpty() && oldIds != rows.mapTo(HashSet()) { it.id }) library.checkpoint()
+        dao.clearMembership()
+        // Only membership/order are patched. Clear stale local flags so even overlapping rows
+        // with identical order are written back. Never synthesize an applied acknowledgement.
+        publish(rows.map { it.copy(inPlaylist = false) }, plan, changed = anchor != session.appliedUri)
+    }
+
     suspend fun clearMembers(context: Context): Result = write(context) {
+        MixLibrary(db).checkpoint()
         dao.clearMembership()
         publish(emptyList(), WeightedShuffle.Plan(emptyList(), -1))
     }

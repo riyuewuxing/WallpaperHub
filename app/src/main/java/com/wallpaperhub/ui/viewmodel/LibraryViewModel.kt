@@ -33,7 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -66,6 +66,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
         SharingStarted.WhileSubscribed(5_000),
         emptyList(),
     )
+
+    val groupNames = allWallpapers.map { rows ->
+        rows.mapNotNull { it.groupTag?.trim()?.takeIf(String::isNotEmpty) }
+            .distinctBy { it.lowercase() }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val libraryWallpapers: StateFlow<List<WallpaperEntity>> = combine(
         allWallpapers,
@@ -101,11 +106,17 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
     )
     val playlistSettings: StateFlow<VideoWallpaperSettings.Settings> = _playlistSettings
 
-    private val _currentWallpaperUri = MutableStateFlow<String?>(null)
-    val currentWallpaperUri: StateFlow<String?> = _currentWallpaperUri
+    private val _addImports = MutableStateFlow(
+        VideoWallpaperSettings.prefs(appContext).getBoolean(KEY_ADD_IMPORTS, true))
+    val addImports: StateFlow<Boolean> = _addImports
+    fun setAddImports(value: Boolean) {
+        _addImports.value = value
+        VideoWallpaperSettings.prefs(appContext).edit().putBoolean(KEY_ADD_IMPORTS, value).apply()
+    }
 
-    private val _adjustedCropUris = MutableStateFlow<Set<String>>(emptySet())
-    val adjustedCropUris: StateFlow<Set<String>> = _adjustedCropUris
+    fun notifyLibrary(message: String) {
+        _events.trySend(message)
+    }
 
     private val _localCopyStats = MutableStateFlow<WallpaperRepository.LocalCopyStats?>(null)
     val localCopyStats: StateFlow<WallpaperRepository.LocalCopyStats?> = _localCopyStats
@@ -168,53 +179,25 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
         refreshAllSettings()
         syncLocalImportDir(showMessage = false)
         refreshCacheSize()
-
-        viewModelScope.launch {
-            playbackRepo.observeSession().collect { session -> _currentWallpaperUri.value = session.appliedUri }
-        }
     }
 
+    // Settings do not require a full catalog scan. Applied state comes only from playbackSession.
     fun refreshAllSettings() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val currentUri = playbackRepo.getSession().appliedUri
-            val settings = VideoWallpaperSettings.read(appContext)
-            val cropUris = repo.allSnapshot().filter { it.cropRevision > 0L }.map { it.uri }.toSet()
-            val prefs = VideoWallpaperSettings.prefs(appContext)
-            val parallax = prefs.getFloat(VideoWallpaperSettings.KEY_PARALLAX_STRENGTH, 1.0f)
-            val transition = prefs.getString(VideoWallpaperSettings.KEY_TRANSITION_TYPE, "crossfade") ?: "crossfade"
-            launch(Dispatchers.Main) {
-                _currentWallpaperUri.value = currentUri
-                _playlistSettings.value = settings
-                _adjustedCropUris.value = cropUris
-                _parallaxStrength.value = parallax
-                _transitionType.value = transition
-            }
-        }
+        val settings = VideoWallpaperSettings.read(appContext)
+        _playlistSettings.value = settings
+        _parallaxStrength.value = settings.parallaxStrength
+        _transitionType.value = settings.transitionType
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        if (key != null && key.startsWith(VideoWallpaperSettings.KEY_CROP_OFFSET_PREFIX)) {
-            viewModelScope.launch(Dispatchers.IO) {
-                val cropUris = repo.allSnapshot().filter { it.cropRevision > 0L }.map { it.uri }.toSet()
-                launch(Dispatchers.Main) { _adjustedCropUris.value = cropUris }
-            }
-        }
-        if (key == VideoWallpaperSettings.KEY_POWER_VIDEO ||
-            key == VideoWallpaperSettings.KEY_FAVORITE_SHUFFLE ||
-            key == VideoWallpaperSettings.KEY_FAVORITE_WEIGHT ||
-            key == VideoWallpaperSettings.KEY_PLAYBACK_MODE || key == VideoWallpaperSettings.KEY_SEQUENTIAL_REVERSED || key == VideoWallpaperSettings.KEY_ROTATE_INTERVAL_SECONDS) {
-            _playlistSettings.value = VideoWallpaperSettings.read(appContext)
-        }
-        if (key == VideoWallpaperSettings.KEY_PARALLAX_STRENGTH || key == VideoWallpaperSettings.KEY_TRANSITION_TYPE) {
-            viewModelScope.launch(Dispatchers.IO) {
-                val prefs = VideoWallpaperSettings.prefs(appContext)
-                val parallax = prefs.getFloat(VideoWallpaperSettings.KEY_PARALLAX_STRENGTH, 1.0f)
-                val transition = prefs.getString(VideoWallpaperSettings.KEY_TRANSITION_TYPE, "crossfade") ?: "crossfade"
-                launch(Dispatchers.Main) {
-                    _parallaxStrength.value = parallax
-                    _transitionType.value = transition
-                }
-            }
+        when (key) {
+            KEY_ADD_IMPORTS -> _addImports.value = VideoWallpaperSettings.prefs(appContext)
+                .getBoolean(KEY_ADD_IMPORTS, true)
+            VideoWallpaperSettings.KEY_PARALLAX_STRENGTH, VideoWallpaperSettings.KEY_TRANSITION_TYPE,
+            VideoWallpaperSettings.KEY_POWER_VIDEO, VideoWallpaperSettings.KEY_FAVORITE_SHUFFLE,
+            VideoWallpaperSettings.KEY_FAVORITE_WEIGHT, VideoWallpaperSettings.KEY_PLAYBACK_MODE,
+            VideoWallpaperSettings.KEY_SEQUENTIAL_REVERSED, VideoWallpaperSettings.KEY_ROTATE_INTERVAL_SECONDS ->
+                refreshAllSettings()
         }
     }
 
@@ -485,25 +468,29 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
 
     fun clearPlaylist() {
         viewModelScope.launch {
-            repo.clearPlaylist()
-            _events.send("已清空播放列表")
+            try {
+                repo.clearPlaylist()
+                _events.send("已清空轮播，可从「片单」找回原名单")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.send("未能安全保留原片单，操作已取消。请检查可用空间。")
+            }
         }
     }
 
     fun refreshLocalCopyStats() {
         importGuard {
-            val before = libraryIdsSnapshot()
-            repo.syncLocalImportDir()
-            autoAddNewImports(before)
+            val found = repo.syncLocalImportDir()
+            addFresh(found.added)
             _localCopyStats.value = repo.localCopyStats()
         }
     }
 
     fun syncLocalImportDir(showMessage: Boolean = true) {
         importGuard {
-            val before = libraryIdsSnapshot()
             val result = repo.syncLocalImportDir()
-            val autoAdded = autoAddNewImports(before)
+            val autoAdded = addFresh(result.added)
             _localCopyStats.value = repo.localCopyStats()
             if (showMessage && (result.addedTotal > 0 || result.retainedMissing > 0)) {
                 _events.send("已同步复制保存目录：新增 ${result.addedTotal} 项，自动加入轮播 $autoAdded 项，暂不可用但已保留 ${result.retainedMissing} 项")
@@ -677,8 +664,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
     }
 
     private suspend fun autoAddNewImports(beforeIds: Set<String>): Int {
-        val fresh = repo.allSnapshot().filter { it.id !in beforeIds }
-        if (fresh.isEmpty()) return 0
+        if (!_addImports.value) return 0
+        return addFresh(repo.allSnapshot().filter { it.id !in beforeIds })
+    }
+
+    private suspend fun addFresh(fresh: List<WallpaperEntity>): Int {
+        if (!_addImports.value || fresh.isEmpty()) return 0
         val result = PlaybackOrderCoordinator.addMembers(appContext, fresh)
         WallpaperDebugLog.i(
             "import", "batch_auto_added_to_carousel", "imported" to fresh.size, "queueSize" to result.queueSize,
@@ -721,6 +712,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
     private fun formatBytes(bytes: Long): String = MediaMetadataFormatter.formatBytes(bytes)
 
     private companion object {
+        const val KEY_ADD_IMPORTS = "add_imports_to_carousel"
         const val KEY_GALLERY_VIEW_MODE = "gallery_view_mode"
         const val DELETE_HANDOFF_TIMEOUT_MS = 5_000L
     }

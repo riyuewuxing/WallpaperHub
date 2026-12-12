@@ -321,7 +321,8 @@ class WallpaperRepository(
         val addedImage: Int,
         val addedVideo: Int,
         val retainedMissing: Int,
-        val skipped: Int
+        val skipped: Int,
+        val added: List<WallpaperEntity> = emptyList(),
     ) {
         val addedTotal: Int get() = addedImage + addedVideo
     }
@@ -337,9 +338,9 @@ class WallpaperRepository(
             }
         }.toSet()
 
-        val all = dao.allSnapshot()
-        val missingLocalRecords = all.filter { entity ->
-            val uri = Uri.parse(entity.uri)
+        val existingUris = dao.allUris().toHashSet()
+        val missingLocalRecords = existingUris.filter { source ->
+            val uri = Uri.parse(source)
             if (uri.scheme != "file") return@filter false
             val path = uri.path ?: return@filter false
             try {
@@ -354,7 +355,7 @@ class WallpaperRepository(
         var addedImage = 0
         var addedVideo = 0
         var skipped = 0
-        val existingUris = all.map { it.uri }.toSet()
+        val added = mutableListOf<WallpaperEntity>()
         val entitiesToInsert = mutableListOf<WallpaperEntity>()
 
         localFiles.forEach { file ->
@@ -392,6 +393,7 @@ class WallpaperRepository(
                 insertedIds.forEachIndexed { index, id ->
                     if (id != -1L) {
                         val entity = entitiesToInsert[index]
+                        added += entity
                         if (entity.type == WallpaperType.VIDEO) addedVideo++ else addedImage++
                     } else {
                         skipped++
@@ -404,6 +406,7 @@ class WallpaperRepository(
             addedImage = addedImage,
             addedVideo = addedVideo,
             retainedMissing = missingLocalRecords.size,
+            added = added,
             skipped = skipped
         )
     }

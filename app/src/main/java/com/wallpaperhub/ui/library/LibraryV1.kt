@@ -1,6 +1,8 @@
 package com.wallpaperhub.ui.library
 
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +41,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -109,6 +112,7 @@ fun LibraryV1(
     val selectedIds by vm.selectedIds.collectAsStateWithLifecycle()
     val selectionMode by vm.isSelectionMode.collectAsStateWithLifecycle()
 
+    var mixSelection by remember { mutableStateOf<List<WallpaperEntity>?>(null) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var importSheetOpen by rememberSaveable { mutableStateOf(false) }
     var filterSheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -245,6 +249,7 @@ fun LibraryV1(
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         LibraryCountRow(
                             total = items.size,
+                            save = if (selectionMode) null else ({ mixSelection = items }),
                             activeFilters = filters.activeCount(),
                             onFilter = { filterSheetOpen = true },
                         )
@@ -296,6 +301,7 @@ fun LibraryV1(
                 if (selectionMode) {
                     SelectionActionBar(
                         count = selected.size,
+                        onSave = { mixSelection = selected },
                         onAddToPlaylist = { vm.addToPlaylist(selected); vm.clearSelection() },
                         onFavorite = {
                             vm.toggleFavorites(selected)
@@ -317,10 +323,18 @@ fun LibraryV1(
         }
     }
 
+    mixSelection?.let { selection ->
+        com.wallpaperhub.ui.flow.SaveMixDialog(selection, false, { mixSelection = null }) {
+            mixSelection = null
+            if (selectionMode) vm.clearSelection()
+            vm.notifyLibrary("已保存。到「轮播 → 片单」查看或切换")
+        }
+    }
     if (filterSheetOpen) {
         FilterSheet(
             filters = filters,
             resultCount = items.size,
+            groups = vm.groupNames.collectAsStateWithLifecycle().value,
             onDismiss = { filterSheetOpen = false },
             onChange = vm::updateLibraryFilters,
             onReset = vm::clearLibraryFilters,
@@ -367,6 +381,8 @@ fun LibraryV1(
     if (importSheetOpen) {
         ImportSheet(
             onDismiss = { importSheetOpen = false },
+            addToQueue = vm.addImports.collectAsStateWithLifecycle().value,
+            onAddToQueue = vm::setAddImports,
             onPhotos = {
                 importSheetOpen = false
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
@@ -629,13 +645,16 @@ private fun SelectionTopBar(count: Int, onClose: () -> Unit, onSelectAll: () -> 
 }
 
 @Composable
-private fun LibraryCountRow(total: Int, activeFilters: Int, onFilter: () -> Unit) {
+private fun LibraryCountRow(total: Int, activeFilters: Int, save: (() -> Unit)?, onFilter: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("$total 项", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         Box(Modifier.weight(1f))
+        if (save != null && total > 0) {
+            TextButton(onClick = save) { Text("存为片单") }
+        }
         if (activeFilters > 0) {
             Surface(
                 onClick = onFilter,
@@ -765,6 +784,7 @@ private fun LibraryEmptyState(
 private fun FilterSheet(
     filters: LibraryFilterState,
     resultCount: Int,
+    groups: List<String>,
     onDismiss: () -> Unit,
     onChange: ((LibraryFilterState) -> LibraryFilterState) -> Unit,
     onReset: () -> Unit,
@@ -796,6 +816,31 @@ private fun FilterSheet(
                 FilterChip(filters.favoriteOnly, { onChange { it.copy(favoriteOnly = !it.favoriteOnly) } }, label = { Text("收藏") })
                 FilterChip(filters.playlistOnly, { onChange { it.copy(playlistOnly = !it.playlistOnly, notInPlaylistOnly = false) } }, label = { Text("在轮播") })
                 FilterChip(filters.croppedOnly, { onChange { it.copy(croppedOnly = !it.croppedOnly) } }, label = { Text("已调整") })
+            }
+            if (groups.isNotEmpty() || filters.groupTag != null || filters.ungroupedOnly) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("分组", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(filters.groupTag == null && !filters.ungroupedOnly,
+                                { onChange { it.copy(groupTag = null, ungroupedOnly = false) } },
+                                label = { Text("所有分组") })
+                        }
+                        item {
+                            FilterChip(filters.ungroupedOnly,
+                                { onChange { it.copy(groupTag = null, ungroupedOnly = true) } },
+                                label = { Text("未分组") })
+                        }
+                        items(groups.size) { index ->
+                            val name = groups[index]
+                            FilterChip(filters.groupTag == name, {
+                                onChange { it.copy(groupTag = name, ungroupedOnly = false) }
+                            }, label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 180.dp)) })
+                        }
+                    }
+                }
             }
             FilterGroup("方向") {
                 LibraryOrientation.entries.forEach { option ->
@@ -846,6 +891,8 @@ private fun orientationLabel(filter: LibraryOrientation) = when (filter) {
 @Composable
 private fun ImportSheet(
     onDismiss: () -> Unit,
+    addToQueue: Boolean,
+    onAddToQueue: (Boolean) -> Unit,
     onPhotos: () -> Unit,
     onFiles: () -> Unit,
     onFolder: () -> Unit,
@@ -862,6 +909,12 @@ private fun ImportSheet(
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            ListItem(
+                headlineContent = { Text("导入后自动加入轮播") },
+                supportingContent = { Text(if (addToQueue) "也适用于目录同步，不改已存片单" else "仅入图库，不改当前轮播") },
+                trailingContent = { androidx.compose.material3.Switch(addToQueue, onAddToQueue,
+                    modifier = Modifier.semantics { contentDescription = "新素材加入轮播" }) },
             )
             ListItem(
                 headlineContent = { Text("系统相册") },
@@ -892,6 +945,7 @@ private fun ImportSheet(
 private fun SelectionActionBar(
     count: Int,
     onAddToPlaylist: () -> Unit,
+    onSave: () -> Unit,
     onFavorite: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -916,6 +970,9 @@ private fun SelectionActionBar(
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.labelLarge,
             )
+            IconButton(onClick = onSave, enabled = count > 0, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Default.BookmarkAdd, contentDescription = "将所选存为片单")
+            }
             IconButton(onClick = onAddToPlaylist, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.VideoLibrary, contentDescription = "加入轮播")
             }

@@ -81,6 +81,7 @@ fun FlowV1(
     val settings by vm.playlistSettings.collectAsStateWithLifecycle()
     val session by vm.playbackSession.collectAsStateWithLifecycle()
     val transitionType by vm.transitionType.collectAsStateWithLifecycle()
+    var mixesOpen by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
 
     val current = remember(queue, session.appliedUri, session.currentIndex) {
@@ -180,6 +181,7 @@ fun FlowV1(
                 settings = settings,
                 transitionType = transitionType,
                 onSettings = { settingsOpen = true },
+                onMixes = { mixesOpen = true },
             )
         }
 
@@ -225,6 +227,12 @@ fun FlowV1(
         }
     }
 
+    if (mixesOpen) {
+        MixShelf(queue, onDismiss = { mixesOpen = false }) { slots ->
+            mixesOpen = false
+            vm.notifyLibrary("已替换轮播，共 $slots 个位置。仅在已启用的动态桌面上播放。")
+        }
+    }
     if (settingsOpen) {
         PlaybackSettingsSheet(
             settings = settings,
@@ -250,6 +258,7 @@ private fun FlowHeader(
     settings: VideoWallpaperSettings.Settings,
     transitionType: String,
     onSettings: () -> Unit,
+    onMixes: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -261,6 +270,9 @@ private fun FlowHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        TextButton(onClick = onMixes, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("片单", style = MaterialTheme.typography.titleSmall)
         }
         IconButton(onClick = onSettings, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Default.MoreHoriz, contentDescription = "轮播设置")
@@ -354,7 +366,7 @@ private fun PlaybackSettingsSheet(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("清空轮播队列？") },
-            text = { Text("移除全部播放位置。图库、分组和收藏均保留。") },
+            text = { Text("移除全部播放位置，图库、分组和收藏不变。片单页会保留这份名单，替换上次自动保留的记录。") },
             confirmButton = { TextButton(onClick = { confirmClear = false; onClear() }) { Text("清空队列") } },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
         )
