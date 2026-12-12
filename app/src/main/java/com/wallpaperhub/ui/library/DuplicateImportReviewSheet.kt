@@ -57,7 +57,11 @@ fun DuplicateImportReviewSheet(
     val listState = rememberLazyListState()
     var previewEntity by remember { mutableStateOf<WallpaperEntity?>(null) }
 
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        contentWindowInsets = { com.wallpaperhub.ui.theme.sheetContentInsets() },
+    ) {
         com.wallpaperhub.ui.theme.MatchSheetSystemBars()
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),

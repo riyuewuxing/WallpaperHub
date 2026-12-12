@@ -1,6 +1,10 @@
 package com.wallpaperhub.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -238,3 +242,9 @@ internal fun MatchSheetSystemBars() {
         }
     }
 }
+
+// The default ModalBottomSheet inset protects the bottom only. In landscape three-button
+// navigation can occupy a side of the dialog, covering the switch or the + button.
+@Composable
+internal fun sheetContentInsets(): WindowInsets =
+    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)

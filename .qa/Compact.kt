@@ -79,6 +79,20 @@ class UiJourney {
         Thread.sleep(delay)
         val image = checkNotNull(ui.takeScreenshot())
         val controls = read()
+        if (key == "42-small" || key == "43-scroll") {
+            check(image.width == 1280 && image.height == 720)
+            val rail = controls.filter { name(it) in setOf("增加","收藏优先（加权洗牌）","省电模式下继续播放动态壁纸") }
+            check(rail.isNotEmpty())
+            rail.forEach { n ->
+                val b=Rect()
+                n.getBoundsInScreen(b)
+                note("compact-bounds "+name(n)+" "+b.toShortString())
+                // Right edge of this specific unmodified AVD has a 48 dp three-button bar at 2x.
+                check(b.right <= image.width-96)
+            }
+        }
+        if (key == "16-home") check(controls.any { name(it).startsWith("桌面参考层") })
+        if (key == "17-lock") check(controls.any { name(it).startsWith("锁屏参考层") })
         note(key+" "+image.width+"x"+image.height+" "+controls.map(::name).filter { it.isNotBlank() }.joinToString("|"))
         File(out,key+".png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
         image.recycle()

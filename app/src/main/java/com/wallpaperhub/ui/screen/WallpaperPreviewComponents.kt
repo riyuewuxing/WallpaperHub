@@ -8,6 +8,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -260,53 +265,80 @@ private fun PreviewApplyStatus(state: PreviewApplyState) {
 
 @Composable
 internal fun DeviceReferenceOverlay(mode: String) {
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.08f))) {
-        if (mode == "lock") {
-            Column(
-                Modifier.fillMaxSize().padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+    val lock = mode == "lock"
+    val description = if (lock) "锁屏参考层：示例时间 12:48" else "桌面参考层：示例时间和四个图标"
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = .13f))
+            .clearAndSetSemantics { contentDescription = description },
+    ) {
+        // A crop can be much narrower than the phone. These are decorative miniatures, not
+        // interactive app text: fit to the actual selection while leaving controls at user scale.
+        val width = maxWidth.value
+        val height = maxHeight.value
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(.5f)
+        val inset = minOf(12f, width * .055f, height * .045f)
+        val room = (width - 2f * inset).coerceAtLeast(1f)
+        val time = minOf(if (lock) 30f else 17f, room / 3.4f, height / 5f)
+        val caption = minOf(12f, room / 6f, height / 10f)
+        if (time < 6f) return@BoxWithConstraints
+        Column(
+            Modifier.fillMaxSize().padding(inset.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = if (lock) Arrangement.Center else Arrangement.SpaceBetween,
+        ) {
+            Surface(
+                color = Color.Black.copy(alpha = .52f), shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.align(if (lock) Alignment.CenterHorizontally else Alignment.Start),
             ) {
-                Text("12:48", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.headlineLarge)
-                Text("8 月 9 日 · 星期日", color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall)
-                Surface(
-                    color = Color.Black.copy(alpha = 0.26f),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.padding(top = 18.dp),
-                ) {
+                Column(Modifier.padding(horizontal = (room * .035f).dp, vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        "锁屏参考层",
-                        color = Color.White.copy(alpha = 0.72f),
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        "12:48", color = Color.White, fontWeight = FontWeight.SemiBold,
+                        fontSize = (time / scale).sp, lineHeight = (time * 1.2f / scale).sp,
+                        maxLines = 1, softWrap = false,
                     )
+                    if (lock && caption >= 8f && height >= 76f) {
+                        Text(
+                            if (room >= 128f) "8 月 9 日 · 星期日" else "8 月 9 日",
+                            color = Color.White, fontSize = (caption / scale).sp,
+                            lineHeight = (caption * 1.25f / scale).sp, maxLines = 1, softWrap = false,
+                        )
+                    }
                 }
             }
-        } else {
-            Column(
-                Modifier.fillMaxSize().padding(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("12:48", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.titleMedium)
+            if (!lock && height >= 48f) {
+                val tile = minOf(42f, room / 4.7f, height / 4f)
+                val digit = minOf(15f, tile * .6f)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     repeat(4) { index ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.White.copy(alpha = 0.24f),
-                            modifier = Modifier.size(42.dp),
+                            shape = RoundedCornerShape(27),
+                            color = Color.Black.copy(alpha = .48f),
+                            modifier = Modifier.size(tile.dp),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text("${index + 1}", color = Color.White.copy(alpha = 0.8f))
+                            if (digit >= 7f) Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    (index + 1).toString(), color = Color.White,
+                                    fontSize = (digit / scale).sp, lineHeight = (digit * 1.15f / scale).sp,
+                                    maxLines = 1,
+                                )
                             }
                         }
                     }
                 }
-                Text(
-                    "桌面参考层",
-                    color = Color.White.copy(alpha = 0.56f),
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                )
+            }
+            if (caption >= 8f && height >= 104f) {
+                Surface(
+                    color = Color.Black.copy(alpha = .50f), shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.padding(top = minOf(14f, height * .055f).dp),
+                ) {
+                    Text(
+                        if (lock) "锁屏参考层" else "桌面参考层", color = Color.White,
+                        fontSize = (caption / scale).sp, lineHeight = (caption * 1.25f / scale).sp,
+                        maxLines = 1, softWrap = false,
+                        modifier = Modifier.padding(horizontal = (caption * .35f).dp, vertical = 3.dp),
+                    )
+                }
             }
         }
     }

@@ -461,7 +461,11 @@ private fun LibraryMoreSheet(
     onToggleNotInPlaylist: () -> Unit,
     onClearFilters: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        contentWindowInsets = { com.wallpaperhub.ui.theme.sheetContentInsets() },
+    ) {
         com.wallpaperhub.ui.theme.MatchSheetSystemBars()
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -768,6 +772,7 @@ private fun FilterSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        contentWindowInsets = { com.wallpaperhub.ui.theme.sheetContentInsets() },
     ) {
         com.wallpaperhub.ui.theme.MatchSheetSystemBars()
         Column(
@@ -845,7 +850,11 @@ private fun ImportSheet(
     onFiles: () -> Unit,
     onFolder: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        contentWindowInsets = { com.wallpaperhub.ui.theme.sheetContentInsets() },
+    ) {
         com.wallpaperhub.ui.theme.MatchSheetSystemBars()
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Text(

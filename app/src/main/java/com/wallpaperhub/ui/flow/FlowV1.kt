@@ -363,6 +363,7 @@ private fun PlaybackSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        contentWindowInsets = { com.wallpaperhub.ui.theme.sheetContentInsets() },
     ) {
         com.wallpaperhub.ui.theme.MatchSheetSystemBars()
         Column(
