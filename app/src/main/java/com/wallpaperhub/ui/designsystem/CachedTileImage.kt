@@ -29,8 +29,14 @@ internal fun CachedWallpaperTileImage(
 ) {
     val store = remember(context) { ThumbnailAssetStore.get(context) }
     var model by remember(entity.id, entity.uri, entity.type) { mutableStateOf<Any?>(null) }
+    var loading by remember(entity.id, entity.uri, entity.type) { mutableStateOf(true) }
+    var failed by remember(entity.id, entity.uri, entity.type) { mutableStateOf(false) }
     LaunchedEffect(entity.id, entity.uri, entity.type) {
-        val cached = store.resolve(entity)
+        val cached = try { store.resolve(entity) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { null }
+        catch (_: OutOfMemoryError) { null }
+        loading = false
         model = cached ?: if (entity.type == WallpaperType.STATIC) {
             PrivateFileUriHelper.safeUri(context, entity.uri)
         } else {
@@ -46,20 +52,21 @@ internal fun CachedWallpaperTileImage(
                 .build()
         }
     }
-    if (request != null) {
+    if (request != null && !failed) {
         AsyncImage(
             model = request,
+            onError = { failed = true },
             contentDescription = entity.name,
             contentScale = ContentScale.Crop,
             modifier = modifier.fillMaxSize(),
         )
-    } else if (entity.type == WallpaperType.VIDEO) {
+    } else if (!loading) {
         Box(
             modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                "视频封面未生成 · 可点左上角播放",
+                if (entity.type == WallpaperType.VIDEO) "视频封面暂不可用" else "图片暂不可用",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

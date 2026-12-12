@@ -66,7 +66,7 @@ class RobustVideoDecoder(
                             recycleQuietly(bmp)
                         }
                     } catch (e: Exception) {
-                        Log.w(TAG, "Failed to get poster frame at $timeUs us", e)
+                        Log.w(TAG, "Failed to get poster frame at $timeUs us" + " (" + e.javaClass.simpleName + ")")
                     }
                 }
 
@@ -78,13 +78,13 @@ class RobustVideoDecoder(
                             if (!isNearBlackFrame(bmp)) rawBitmap = bmp else recycleQuietly(bmp)
                         }
                     } catch (e: Exception) {
-                        Log.w(TAG, "Failed to get generic poster frame", e)
+                        Log.w(TAG, "Failed to get generic poster frame" + " (" + e.javaClass.simpleName + ")")
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "MediaMetadataRetriever could not extract poster", e)
+                Log.w(TAG, "MediaMetadataRetriever could not extract poster" + " (" + e.javaClass.simpleName + ")")
             } finally {
                 runCatching { retriever.release() }
             }
@@ -103,7 +103,7 @@ class RobustVideoDecoder(
                 )
                 if (!isNearBlackFrame(bmp)) rawBitmap = bmp else recycleQuietly(bmp)
             } catch (e: Exception) {
-                Log.w(TAG, "ThumbnailUtils could not extract poster", e)
+                Log.w(TAG, "ThumbnailUtils could not extract poster" + " (" + e.javaClass.simpleName + ")")
             }
         }
 
@@ -198,7 +198,7 @@ class RobustVideoDecoder(
             if (scaled !== sourceBitmap) recycleQuietly(sourceBitmap)
             scaled
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to scale bitmap proportionally", e)
+            Log.e(TAG, "Failed to scale bitmap proportionally" + " (" + e.javaClass.simpleName + ")")
             sourceBitmap
         }
     }

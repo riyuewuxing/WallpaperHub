@@ -1,5 +1,7 @@
 package com.wallpaperhub.ui.viewmodel
 
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.withLock
 import android.app.Application
 import androidx.room.withTransaction
 import android.net.Uri
@@ -40,6 +42,7 @@ class LibraryGroupingViewModel(app: Application) : AndroidViewModel(app) {
                 .sortedWith(String.CASE_INSENSITIVE_ORDER)
                 .toList()
         }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _importMessage = MutableStateFlow<String?>(null)
@@ -65,7 +68,7 @@ class LibraryGroupingViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch {
-            val message = withContext(Dispatchers.IO) {
+            val message = withContext(Dispatchers.IO) { repository.importMutex.withLock {
                 val beforeIds = repository.allSnapshot().mapTo(hashSetOf()) { it.id }
                 importDeduplicator.prepareBaseline(repository, beforeIds)
                 val raw = repository.importFromUrisCopied(uris)
@@ -96,7 +99,7 @@ class LibraryGroupingViewModel(app: Application) : AndroidViewModel(app) {
                         append("，其他跳过 ").append(raw.skipped).append(" 项")
                     }
                 }
-            }
+            } }
             _importMessage.value = message
         }
     }

@@ -1,5 +1,10 @@
 package com.wallpaperhub.ui.screen
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -73,6 +78,7 @@ fun DetailScreen(
     val unavailable by vm.unavailable.collectAsStateWithLifecycle()
     val entity by vm.entity.collectAsStateWithLifecycle()
     val fileSize by vm.fileSize.collectAsStateWithLifecycle()
+    val compact = LocalConfiguration.current.screenHeightDp < 520
     val session by vm.playbackSession.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     var showMore by remember { mutableStateOf(false) }
@@ -172,13 +178,15 @@ fun DetailScreen(
                     Modifier.align(Alignment.BottomStart).padding(start = 20.dp, end = 20.dp, bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    PlaybackStatusPillV2(session.phase, errorMessage = session.errorMessage)
+                    if (!compact && (session.appliedUri == item.uri || session.desiredUri == item.uri)) {
+                        PlaybackStatusPillV2(session.phase, errorMessage = session.errorMessage)
+                    }
                     Text(
                         item.name,
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
-                        maxLines = 2,
+                        maxLines = if (compact) 1 else 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -186,6 +194,8 @@ fun DetailScreen(
                             add(mediaSummary(item))
                             add(MediaMetadataFormatter.formatBytes(fileSize))
                         }.joinToString(" · "),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         color = Color.White.copy(alpha = 0.76f),
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -252,7 +262,9 @@ private fun DetailActionPanel(
         tonalElevation = 0.dp,
     ) {
         Column(
-            Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 16.dp),
+            Modifier.heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.47f)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp),
         ) {
             Row(
@@ -350,7 +362,10 @@ private fun DetailRoundAction(
     ) {
         Surface(
             onClick = onClick,
-            modifier = Modifier.size(52.dp).semantics { contentDescription = label },
+            modifier = Modifier.size(52.dp).semantics {
+                contentDescription = label
+                stateDescription = if (active) "已选中" else "未选中"
+            },
             shape = CircleShape,
             color = if (active) MaterialTheme.colorScheme.primaryContainer else WallpaperTokens.NavigationChrome,
             contentColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,

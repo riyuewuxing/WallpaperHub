@@ -930,7 +930,7 @@ class VideoWallpaperService : WallpaperService() {
                         )
                         return@post
                     } catch (e: Throwable) {
-                        Log.e(TAG, "updateOutputSurface failed, will recreate renderer", e)
+                        Log.e(TAG, "updateOutputSurface failed, will recreate renderer" + " (" + e.javaClass.simpleName + ")")
                         WallpaperDebugLog.e(
                             "engine",
                             "surface_reuse_failed",
@@ -964,7 +964,7 @@ class VideoWallpaperService : WallpaperService() {
                         1920
                     )
                 } catch (e: Throwable) {
-                    Log.e(TAG, "初始化 GLVideoRenderer 失败", e)
+                    Log.e(TAG, "初始化 GLVideoRenderer 失败" + " (" + e.javaClass.simpleName + ")")
                     WallpaperDebugLog.e(
                         "engine",
                         "renderer_create_failed",
@@ -1950,7 +1950,7 @@ class VideoWallpaperService : WallpaperService() {
                         return list
                     }
                 } catch (e: Exception) {
-                    Log.e(TAG, "解析视差层 JSON 失败，降级为默认层", e)
+                    Log.e(TAG, "解析视差层 JSON 失败，降级为默认层" + " (" + e.javaClass.simpleName + ")")
                 }
             }
             return createFallbackParallaxLayers(context)
@@ -2438,7 +2438,7 @@ class VideoWallpaperService : WallpaperService() {
                     p.clearVideoSurface()
                     p.release()
                 } catch (e: Throwable) {
-                    Log.e(TAG, "Error releasing ExoPlayer", e)
+                    Log.e(TAG, "Error releasing ExoPlayer" + " (" + e.javaClass.simpleName + ")")
                 }
             }
             if (Thread.currentThread() == renderThread) {

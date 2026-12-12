@@ -59,7 +59,7 @@ class WifiSyncService : Service() {
         _pairingPin.value = generatedPin
         _ipAddress.value = getLocalIpAddress()
         _connectionState.value = "等待连接"
-        Log.d(TAG, "生成配对 PIN 码: $generatedPin, IP 地址: ${_ipAddress.value}")
+        Log.d(TAG, "本次配对已初始化")
         startUdpServer()
         startTcpServer()
     }
@@ -85,17 +85,17 @@ class WifiSyncService : Service() {
                     val packet = DatagramPacket(buffer, buffer.size)
                     socket.receive(packet)
                     val message = String(packet.data, 0, packet.length).trim()
-                    Log.d(TAG, "UDP 收到数据: $message")
+                    Log.d(TAG, "收到发现请求")
                     if (message == "DISCOVER_WALLPAPERHUB") {
                         val deviceName = android.os.Build.MODEL
                         val replyMessage = "WALLPAPERHUB_DEVICE;$deviceName;$TCP_PORT"
                         val replyBytes = replyMessage.toByteArray()
                         socket.send(DatagramPacket(replyBytes, replyBytes.size, packet.address, packet.port))
-                        Log.d(TAG, "UDP 已发送回复给 ${packet.address}:${packet.port}")
+                        Log.d(TAG, "已发送发现回复")
                     }
                 }
             } catch (e: Exception) {
-                if (isActive) Log.e(TAG, "UDP 服务出错", e)
+                if (isActive) Log.e(TAG, "UDP 服务出错" + " (" + e.javaClass.simpleName + ")")
             }
         }
     }
@@ -108,11 +108,11 @@ class WifiSyncService : Service() {
                 Log.d(TAG, "TCP 同步服务已启动，监听端口: $TCP_PORT")
                 while (isActive) {
                     val socket = server.accept()
-                    Log.d(TAG, "TCP 客户端已连接: ${socket.remoteSocketAddress}")
+                    Log.d(TAG, "客户端已连接")
                     handleClientConnection(socket)
                 }
             } catch (e: Exception) {
-                if (isActive) Log.e(TAG, "TCP 服务出错", e)
+                if (isActive) Log.e(TAG, "TCP 服务出错" + " (" + e.javaClass.simpleName + ")")
             }
         }
     }
@@ -158,7 +158,7 @@ class WifiSyncService : Service() {
                         dataOutputStream.writeUTF("OK")
                         dataOutputStream.flush()
                     } else {
-                        Log.w(TAG, "PIN 配对验证失败。接收到: $clientPinHash, 预期值: $expectedHash")
+                        Log.w(TAG, "配对验证失败")
                         _connectionState.value = "等待连接"
                         dataOutputStream.writeUTF("ERROR")
                         dataOutputStream.flush()
@@ -167,7 +167,7 @@ class WifiSyncService : Service() {
 
                     val fileName = dataInputStream.readUTF()
                     val fileSize = dataInputStream.readLong()
-                    Log.d(TAG, "开始接收壁纸文件包: $fileName ($fileSize 字节)")
+                    Log.d(TAG, "开始接收文件包")
 
                     val tempFile = File(cacheDir, "sync_temp_${UUID.randomUUID()}.mpkg")
                     FileOutputStream(tempFile).use { fos ->
@@ -189,7 +189,7 @@ class WifiSyncService : Service() {
 
                     val imported = registerWallpaperFromDir(sandboxDir, fileName)
                     if (imported != null) {
-                        Log.d(TAG, "壁纸导入成功并已加入轮播: ${imported.name}")
+                        Log.d(TAG, "导入成功并已加入轮播")
                         _lastTransfer.value = "已导入并加入轮播 ${imported.name}"
                         dataOutputStream.writeUTF("SUCCESS")
                     } else {
@@ -200,7 +200,7 @@ class WifiSyncService : Service() {
                     dataOutputStream.flush()
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "处理 TCP 客户端连接异常", e)
+                Log.e(TAG, "处理 TCP 客户端连接异常" + " (" + e.javaClass.simpleName + ")")
             } finally {
                 if (_connectionState.value == "配对中" || _connectionState.value == "已连接") {
                     _connectionState.value = "等待连接"
@@ -273,7 +273,7 @@ class WifiSyncService : Service() {
                 height = options.outHeight
             }
         } catch (e: Exception) {
-            Log.e(TAG, "解析元数据失败", e)
+            Log.e(TAG, "解析元数据失败" + " (" + e.javaClass.simpleName + ")")
         } finally {
             try {
                 retriever.release()
@@ -326,7 +326,7 @@ class WifiSyncService : Service() {
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "获取本地 IP 失败", e)
+            Log.e(TAG, "获取本地 IP 失败" + " (" + e.javaClass.simpleName + ")")
         }
         return "0.0.0.0"
     }
@@ -363,7 +363,7 @@ class WifiSyncService : Service() {
             try {
                 appContext.startService(intent)
             } catch (e: IllegalStateException) {
-                Log.e(TAG, "无法启动 PC 配对服务，请保持应用在前台后重试", e)
+                Log.e(TAG, "无法启动 PC 配对服务，请保持应用在前台后重试" + " (" + e.javaClass.simpleName + ")")
                 _connectionState.value = "启动失败，请保持应用在前台重试"
             }
         }

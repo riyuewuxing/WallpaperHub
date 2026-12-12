@@ -1,5 +1,6 @@
 package com.wallpaperhub.ui.designsystem
 
+import androidx.compose.runtime.LaunchedEffect
 import android.net.Uri
 import android.view.LayoutInflater
 import androidx.compose.animation.AnimatedVisibility
@@ -77,14 +78,24 @@ fun WallpaperMediaPreview(
     val safeUri = remember(entity.uri) { PrivateFileUriHelper.safeUri(context, entity.uri) }
     when (entity.type) {
         WallpaperType.STATIC -> {
-            val request = remember(safeUri) {
+            var generation by remember(safeUri) { mutableIntStateOf(0) }
+            var failed by remember(safeUri, generation) { mutableStateOf(false) }
+            val request = remember(safeUri, generation) {
                 ImageRequest.Builder(context).data(safeUri).crossfade(false).build()
             }
-            AsyncImage(
+            if (failed) {
+                Column(modifier.background(MaterialTheme.colorScheme.surface),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    Text("图片无法读取，请检查文件或权限")
+                    TextButton(onClick = { generation++ }) { Text("重新加载") }
+                }
+            } else AsyncImage(
                 model = request,
                 contentDescription = contentDescription,
                 contentScale = fitMode.toContentScale(),
                 modifier = modifier,
+                onError = { failed = true },
             )
         }
         WallpaperType.VIDEO -> {
@@ -153,6 +164,17 @@ private fun LoopingVideoPreview(
         }
     }
 
+    LaunchedEffect(player, previewState) {
+        if (previewState == VideoPreviewState.LOADING) {
+            kotlinx.coroutines.delay(15_000)
+            if (previewState == VideoPreviewState.LOADING &&
+                lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            ) {
+                player.pause()
+                previewState = VideoPreviewState.ERROR
+            }
+        }
+    }
     DisposableEffect(player, lifecycleOwner) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
@@ -176,7 +198,7 @@ private fun LoopingVideoPreview(
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             WallpaperDebugLog.d("app_preview", "lifecycle", "preview" to previewId, "eventName" to event.name, "playerReleased" to false)
             when (event) {
-                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> if (previewState != VideoPreviewState.ERROR) player.play()
+                Lifecycle.Event.ON_RESUME -> if (previewState != VideoPreviewState.ERROR) player.play()
                 Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_PAUSE -> player.pause()
                 else -> Unit
             }
@@ -186,7 +208,7 @@ private fun LoopingVideoPreview(
         previewState = VideoPreviewStateReducer.reduce(previewState, VideoPreviewEvent.PREPARE)
         WallpaperDebugLog.i("app_preview", "prepare", "preview" to previewId, "uri" to WallpaperDebugLog.uri(uri))
         player.prepare()
-        player.playWhenReady = true
+        player.playWhenReady = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         onDispose {
             WallpaperDebugLog.i("app_preview", "release", "preview" to previewId, "uri" to WallpaperDebugLog.uri(uri), "state" to playbackStateLabel(player.playbackState))
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)

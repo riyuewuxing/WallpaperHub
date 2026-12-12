@@ -1,5 +1,6 @@
 package com.wallpaperhub.ui.designsystem
 
+import androidx.compose.foundation.layout.heightIn
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -120,7 +121,7 @@ fun NowPlayingHeroV2(
     val mediaHeight = heroHeight - 70.dp
 
     Column(
-        modifier = modifier.fillMaxWidth().height(heroHeight),
+        modifier = modifier.fillMaxWidth().heightIn(min = heroHeight),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
@@ -205,7 +206,7 @@ fun NowPlayingHeroV2(
                 )
                 Text(
                     when {
-                        current == null -> "导入图片或视频后从这里开始"
+                        current == null -> "在图库选择壁纸，编辑并应用"
                         next == null -> mediaSummary(current)
                         else -> "下一张 · ${next.name}"
                     },

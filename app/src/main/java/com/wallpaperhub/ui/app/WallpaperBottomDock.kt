@@ -1,5 +1,9 @@
 package com.wallpaperhub.ui.app
 
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -73,7 +77,8 @@ fun WallpaperBottomDock(
 
                 Surface(
                     onClick = { onSelect(destination.route) },
-                    modifier = Modifier.weight(1f).heightIn(min = 58.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 58.dp)
+                        .semantics { this.selected = selected; role = Role.Tab },
                     shape = WallpaperTokens.ShapeMd,
                     color = activeSurface,
                     contentColor = content,
@@ -84,7 +89,7 @@ fun WallpaperBottomDock(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                     ) {
-                        Icon(destination.icon, contentDescription = destination.label, tint = content, modifier = Modifier.size(iconSize))
+                        Icon(destination.icon, contentDescription = null, tint = content, modifier = Modifier.size(iconSize))
                         Text(destination.label, color = content, style = androidx.compose.material3.MaterialTheme.typography.labelMedium, maxLines = 1)
                         Box(
                             modifier = Modifier

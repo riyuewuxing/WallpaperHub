@@ -42,6 +42,8 @@ class WallpaperRepository(
     private val dao: WallpaperDao
 ) {
 
+    // Keep before/after snapshots from selecting someone else's imports or folder scan.
+    internal val importMutex = kotlinx.coroutines.sync.Mutex()
     private val repositoryScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     init {

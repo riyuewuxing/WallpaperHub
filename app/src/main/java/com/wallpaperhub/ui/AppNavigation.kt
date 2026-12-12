@@ -1,5 +1,8 @@
 package com.wallpaperhub.ui
 
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -64,6 +67,10 @@ object Routes {
 fun AppNavigation(profile: ThemeProfile, themeVm: ThemeViewModel) {
     val nav = rememberNavController()
     val libraryVm: LibraryViewModel = viewModel()
+    val feedback = remember { SnackbarHostState() }
+    LaunchedEffect(libraryVm) {
+        libraryVm.events.collectLatest { message -> feedback.showSnackbar(message) }
+    }
     val duplicateImportReport by Round4DuplicateImportAudit.report.collectAsStateWithLifecycle()
     val backStack by nav.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
@@ -100,6 +107,7 @@ fun AppNavigation(profile: ThemeProfile, themeVm: ThemeViewModel) {
     WallpaperBackdrop(profile = profile, scene = scene, busy = sceneBusy || navigationBusy) {
         CompositionLocalProvider(LocalContentColor provides visuals.textPrimary) {
             Scaffold(
+                snackbarHost = { SnackbarHost(feedback) },
                 containerColor = Color.Transparent,
                 contentColor = visuals.textPrimary,
                 bottomBar = {

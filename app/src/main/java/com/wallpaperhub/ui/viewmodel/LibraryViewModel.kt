@@ -1,5 +1,6 @@
 package com.wallpaperhub.ui.viewmodel
 
+import kotlinx.coroutines.sync.withLock
 import android.app.Application
 import android.content.SharedPreferences
 import android.net.Uri
@@ -232,11 +233,23 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
 
     fun clearLibraryFilters() { _libraryFilters.value = LibraryFilterState() }
 
+    private fun importGuard(block: suspend () -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                repo.importMutex.withLock { block() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.send("读取或保存失败，请检查文件权限和剩余空间后重试。")
+            }
+        }
+    }
+
     fun importMedia(uris: List<Uri>, groupTag: String? = null) {
         if (uris.isEmpty()) return
-        viewModelScope.launch {
+        importGuard {
             val preflight = importDeduplicator.preflight(repo, uris)
-            if (preflight.acceptedUris.isEmpty()) return@launch
+            if (preflight.acceptedUris.isEmpty()) return@importGuard
             val before = libraryIdsSnapshot()
             val raw = repo.importFromUris(preflight.acceptedUris)
             if (preflight.duplicateCount > 0) importDeduplicator.resolveBatchTargets(repo, preflight, before)
@@ -249,9 +262,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
 
     fun importMediaCopied(uris: List<Uri>, groupTag: String? = null) {
         if (uris.isEmpty()) return
-        viewModelScope.launch {
+        importGuard {
             val preflight = importDeduplicator.preflight(repo, uris)
-            if (preflight.acceptedUris.isEmpty()) return@launch
+            if (preflight.acceptedUris.isEmpty()) return@importGuard
             val before = libraryIdsSnapshot()
             val raw = repo.importFromUrisCopied(preflight.acceptedUris)
             if (preflight.duplicateCount > 0) importDeduplicator.resolveBatchTargets(repo, preflight, before)
@@ -264,12 +277,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
 
     /** Explicit one-shot override: bypass preflight because the user already reviewed this exact match. */
     fun importDuplicateAnyway(match: Round4ImportDeduplicator.DuplicateMatch) {
-        viewModelScope.launch {
+        importGuard {
             val before = libraryIdsSnapshot()
             val raw = repo.importFromUrisCopied(listOf(match.sourceUri))
             if (raw.total <= 0) {
                 _events.send("仍然导入失败：${match.sourceName}")
-                return@launch
+                return@importGuard
             }
             val fresh = repo.allSnapshot().filter { it.id !in before }
             val imported = fresh.firstOrNull()
@@ -291,20 +304,20 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
 
     fun importFolder(treeUri: Uri?, groupTag: String? = null) {
         if (treeUri == null) return
-        viewModelScope.launch {
+        importGuard {
             importCollectedUris(Round4ImportUriCollector.treeMedia(appContext, treeUri), groupTag)
         }
     }
 
     fun importFolderCopied(treeUri: Uri?, groupTag: String? = null) {
         if (treeUri == null) return
-        viewModelScope.launch {
+        importGuard {
             importCollectedUris(Round4ImportUriCollector.treeMedia(appContext, treeUri), groupTag)
         }
     }
 
     fun refreshMediaAlbums() {
-        viewModelScope.launch {
+        importGuard {
             val albums = repo.mediaAlbums()
             _mediaAlbums.value = albums
             if (albums.isEmpty()) _events.send("未读取到相册，请检查照片和视频权限")
@@ -312,7 +325,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
     }
 
     fun importAlbum(album: WallpaperRepository.MediaAlbum, copyToLocal: Boolean, groupTag: String? = null) {
-        viewModelScope.launch {
+        importGuard {
             importCollectedUris(Round4ImportUriCollector.albumMedia(appContext, album.bucketId), groupTag)
         }
     }
@@ -337,14 +350,23 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
                     }
                 }
                 .onFailure { error ->
-                    Log.e("LibraryViewModel", "Safe delete failed", error)
-                    _events.send("删除失败：${error.message ?: "未知错误"}")
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    WallpaperDebugLog.e("library_delete", "failed", error)
+                    _events.send("删除失败，请检查文件或存储空间后重试。")
                 }
         }
     }
 
+    fun showPlanFailure() {
+        _events.trySend("无法保存播放计划，请检查存储空间后重试。")
+    }
+
     fun toggleFavorites(entities: List<WallpaperEntity>) {
-        viewModelScope.launch { repo.toggleFavorites(entities) }
+        viewModelScope.launch {
+            try { repo.toggleFavorites(entities) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { showPlanFailure() }
+        }
     }
 
     fun configureShuffle(enabled: Boolean, weight: Int) {
@@ -354,7 +376,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
         }
     }
 
-    fun toggleFavorite(entity: WallpaperEntity) { viewModelScope.launch { repo.toggleFavorite(entity) } }
+    fun toggleFavorite(entity: WallpaperEntity) = toggleFavorites(listOf(entity))
 
     fun togglePlaylist(entity: WallpaperEntity) {
         viewModelScope.launch {
@@ -469,7 +491,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
     }
 
     fun refreshLocalCopyStats() {
-        viewModelScope.launch {
+        importGuard {
             val before = libraryIdsSnapshot()
             repo.syncLocalImportDir()
             autoAddNewImports(before)
@@ -478,7 +500,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
     }
 
     fun syncLocalImportDir(showMessage: Boolean = true) {
-        viewModelScope.launch {
+        importGuard {
             val before = libraryIdsSnapshot()
             val result = repo.syncLocalImportDir()
             val autoAdded = autoAddNewImports(before)
@@ -510,21 +532,29 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
     @OptIn(coil.annotation.ExperimentalCoilApi::class)
     fun clearAppCaches() {
         viewModelScope.launch(Dispatchers.IO) {
+            var cleared = true
             try {
                 val loader = appContext.imageLoader
                 loader.diskCache?.clear()
                 loader.memoryCache?.clear()
             } catch (e: Throwable) {
-                Log.w("LibraryViewModel", "Coil cache clean failed", e)
+                cleared = false
+                Log.w("LibraryViewModel", "Coil cache clean failed" + " (" + e.javaClass.simpleName + ")")
             }
             try {
-                appContext.cacheDir.deleteRecursively()
-                appContext.externalCacheDir?.deleteRecursively()
+                listOfNotNull(appContext.cacheDir, appContext.externalCacheDir).forEach { directory ->
+                    // Keep cache roots usable by open stores. Never traverse a path alias.
+                    directory.listFiles().orEmpty().forEach { file ->
+                        if (!com.wallpaperhub.data.repo.LocalMediaGuard.owns(directory, file) ||
+                            (file.name != "image_cache" && !file.deleteRecursively())) cleared = false
+                    }
+                }
             } catch (e: Throwable) {
-                Log.w("LibraryViewModel", "Cache dir clean failed", e)
+                cleared = false
+                Log.w("LibraryViewModel", "Cache dir clean failed" + " (" + e.javaClass.simpleName + ")")
             }
             refreshCacheSize()
-            _events.send("运行缓存已清理完毕")
+            _events.send(if (cleared) "运行缓存已清理完毕" else "部分缓存仍在使用，请稍后重试。")
         }
     }
 

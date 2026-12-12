@@ -181,7 +181,11 @@ object PlaybackOrderCoordinator {
 
     internal suspend fun deleteSelection(context: Context, entities: List<WallpaperEntity>) = write(context) {
         val expected = entities.associate { it.uri to it.id }
-        val matched = dao.findByUris(expected.keys.toList()).filter { expected[it.uri] == it.id }
+        val session = repo.getSession()
+        val live = setOfNotNull(session.appliedUri, session.desiredUri)
+        val matched = dao.findByUris(expected.keys.toList()).filter {
+            expected[it.uri] == it.id && it.uri !in live
+        }
         if (matched.any { it.inPlaylist }) removeSelection(matched)
         check(dao.deleteByIds(matched.map { it.id }) == matched.size)
         matched

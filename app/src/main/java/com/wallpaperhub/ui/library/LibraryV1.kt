@@ -1,5 +1,9 @@
 package com.wallpaperhub.ui.library
 
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -176,7 +180,10 @@ fun LibraryV1(
                 LibraryTopBar(
                     searchOpen = searchOpen,
                     query = filters.query,
-                    onSearchToggle = { searchOpen = !searchOpen },
+                    onSearchToggle = {
+                        if (searchOpen) vm.updateLibraryFilters { it.copy(query = "") }
+                        searchOpen = !searchOpen
+                    },
                     onQueryChange = { query -> vm.updateLibraryFilters { it.copy(query = query) } },
                     onFilter = { filterSheetOpen = true },
                     onLocateCurrent = if (session.appliedUri != null) {
@@ -456,12 +463,12 @@ private fun LibraryMoreSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("浏览", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text("显示密度", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GalleryViewMode.entries.forEach { mode ->
                     FilterChip(
                         selected = viewMode == mode,
@@ -690,7 +697,7 @@ private fun LibrarySegmentedTabs(
                     )
                     Surface(
                         onClick = action,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        modifier = Modifier.weight(1f).fillMaxHeight().semantics { selected = selectedIndex == index },
                         shape = CircleShape,
                         color = Color.Transparent,
                         contentColor = contentColor,
@@ -762,7 +769,7 @@ private fun FilterSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("筛选壁纸", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -780,7 +787,7 @@ private fun FilterSheet(
             }
             FilterGroup("状态") {
                 FilterChip(filters.favoriteOnly, { onChange { it.copy(favoriteOnly = !it.favoriteOnly) } }, label = { Text("收藏") })
-                FilterChip(filters.playlistOnly, { onChange { it.copy(playlistOnly = !it.playlistOnly) } }, label = { Text("在轮播") })
+                FilterChip(filters.playlistOnly, { onChange { it.copy(playlistOnly = !it.playlistOnly, notInPlaylistOnly = false) } }, label = { Text("在轮播") })
                 FilterChip(filters.croppedOnly, { onChange { it.copy(croppedOnly = !it.croppedOnly) } }, label = { Text("已调整") })
             }
             FilterGroup("方向") {
@@ -837,7 +844,7 @@ private fun ImportSheet(
     onFolder: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Text(
                 "导入壁纸",
                 style = MaterialTheme.typography.headlineSmall,

@@ -113,9 +113,9 @@ class LightweightVideoDecoder(
                 isPaused = false
                 startTimeMs = 0L
                 handler.post(decodeRunnable)
-                Log.d(TAG, "解码器启动成功: $videoUri")
+                Log.d(TAG, "解码器启动成功")
             } catch (e: Exception) {
-                Log.e(TAG, "初始化解码器失败", e)
+                Log.e(TAG, "初始化解码器失败" + " (" + e.javaClass.simpleName + ")")
                 releaseDecoder()
             }
         }
@@ -235,7 +235,7 @@ class LightweightVideoDecoder(
             codec?.stop()
             codec?.release()
         } catch (e: Exception) {
-            Log.w(TAG, "Error releasing MediaCodec", e)
+            Log.w(TAG, "Error releasing MediaCodec" + " (" + e.javaClass.simpleName + ")")
         } finally {
             codec = null
         }
@@ -243,7 +243,7 @@ class LightweightVideoDecoder(
         try {
             extractor?.release()
         } catch (e: Exception) {
-            Log.w(TAG, "Error releasing MediaExtractor", e)
+            Log.w(TAG, "Error releasing MediaExtractor" + " (" + e.javaClass.simpleName + ")")
         } finally {
             extractor = null
         }
@@ -251,7 +251,7 @@ class LightweightVideoDecoder(
         try {
             surface?.release()
         } catch (e: Exception) {
-            Log.w(TAG, "Error releasing Surface", e)
+            Log.w(TAG, "Error releasing Surface" + " (" + e.javaClass.simpleName + ")")
         } finally {
             surface = null
         }

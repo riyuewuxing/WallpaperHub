@@ -1,5 +1,6 @@
 package com.wallpaperhub.ui.flow
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -156,6 +157,7 @@ fun FlowV1(
                 )
                 vm.refreshAllSettings()
             }.onFailure { error ->
+                vm.showPlanFailure()
                 WallpaperDebugLog.e(
                     "flow_ui",
                     "playback_plan_regenerate_failed",
@@ -365,14 +367,14 @@ private fun PlaybackSettingsSheet(
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text("播放设置", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "只保留影响轮播行为的设置，媒体浏览留在主页面。",
+                    "洗牌会按整轮计划依次播放。选择洗牌后可提高收藏壁纸的播放次数。",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
 
             SettingsSection("播放方式") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     choices.forEach { choice ->
                         val selected = when (choice.mode) {
                             VideoWallpaperSettings.PlaybackMode.SEQUENTIAL ->
@@ -383,7 +385,6 @@ private fun PlaybackSettingsSheet(
                             selected = selected,
                             onClick = { onPlan(choice.mode, choice.reversed) },
                             label = { Text(choice.label) },
-                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
