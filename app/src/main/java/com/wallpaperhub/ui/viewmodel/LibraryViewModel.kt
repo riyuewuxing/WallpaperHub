@@ -662,15 +662,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
         if (raw.total <= 0) return raw to 0
         val decision = importDeduplicator.inspectNewImports(repo, beforeIds)
         if (decision.exactDuplicates.isEmpty()) return raw to 0
-        repo.deleteMany(decision.exactDuplicates)
-        val duplicateImages = decision.exactDuplicates.count { it.type == WallpaperType.STATIC }
-        val duplicateVideos = decision.exactDuplicates.size - duplicateImages
+        val removed = repo.deleteMany(decision.exactDuplicates)
+        if (removed == 0) return raw to 0
+        val retained = if (removed == decision.exactDuplicates.size) emptySet() else libraryIdsSnapshot()
+        val actuallyRemoved = decision.exactDuplicates.filterNot { it.id in retained }
+        val duplicateImages = actuallyRemoved.count { it.type == WallpaperType.STATIC }
+        val duplicateVideos = actuallyRemoved.size - duplicateImages
         val adjusted = raw.copy(
             addedImage = (raw.addedImage - duplicateImages).coerceAtLeast(0),
             addedVideo = (raw.addedVideo - duplicateVideos).coerceAtLeast(0),
-            skipped = raw.skipped + decision.exactDuplicates.size,
+            skipped = raw.skipped + removed,
         )
-        return adjusted to decision.exactDuplicates.size
+        return adjusted to removed
     }
 
     private suspend fun autoAddNewImports(beforeIds: Set<String>): Int {

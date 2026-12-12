@@ -46,6 +46,18 @@ class LocalMediaGuardTest {
         } finally { ptr.delete() }
     }
 
+    @Test fun neverUnlinkAnotherEntryThroughAMediaAlias() {
+        val dir = temp.newFolder()
+        val original = File(dir, "primary.jpg").apply { writeText("photo") }
+        val ptr = File(dir, "second.jpg")
+        java.nio.file.Files.createSymbolicLink(ptr.toPath(), original.toPath())
+        try {
+            assertTrue(LocalMediaGuard.ownsWithoutAliases(dir, original))
+            assertFalse(LocalMediaGuard.ownsWithoutAliases(dir, ptr))
+            assertFalse(LocalMediaGuard.ownsWithoutAliases(dir, File(dir,"nested/../primary.jpg")))
+        } finally { ptr.delete() }
+    }
+
     @Test fun partialCopyAndCollisionsNeverReplaceData() {
         val dir = temp.newFolder()
         val file = File(dir, "x.png")

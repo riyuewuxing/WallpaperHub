@@ -11,6 +11,13 @@ internal object LocalMediaGuard {
         child != parent && child.path.startsWith(parent.path + File.separator)
     } catch (_: Exception) { false }
 
+    /** A shortcut inside the media directory must never delete its referent. */
+    fun ownsWithoutAliases(root: File, target: File): Boolean = try {
+        val relative = target.absoluteFile.relativeTo(root.absoluteFile)
+        relative.path.isNotEmpty() && !relative.path.split(File.separatorChar).any { it == ".." || it == "." } &&
+            owns(root, target) && File(root.canonicalFile, relative.path) == target.canonicalFile
+    } catch (_: Exception) { false }
+
     /** Cache roots may contain aliases. Never follow one, even if it points back under the root. */
     fun inspectCache(root: File, evict: Boolean): Pair<Long, Boolean> {
         var size = 0L

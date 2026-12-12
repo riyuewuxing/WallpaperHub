@@ -18,6 +18,8 @@ import com.wallpaperhub.data.db.WallpaperEntity
 import com.wallpaperhub.data.db.FolderPermissionEntity
 import com.wallpaperhub.data.model.WallpaperType
 import com.wallpaperhub.preview.model.MediaScaleMode
+import com.wallpaperhub.wallpaper.VideoWallpaperStarter
+import com.wallpaperhub.wallpaper.VideoWallpaperSettings
 import com.wallpaperhub.playback.engine.PlaybackOrderCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -803,7 +805,7 @@ class WallpaperRepository(
                 (directory == root || LocalMediaGuard.owns(root, directory)) &&
                 runCatching { visited.add(directory.canonicalPath) }.getOrDefault(false) }
             .forEach { file ->
-                if (file.isFile && file.length() > 0 && LocalMediaGuard.owns(root, file) && isSupportedMediaFile(file)) {
+                if (file.isFile && file.length() > 0 && LocalMediaGuard.ownsWithoutAliases(root, file) && isSupportedMediaFile(file)) {
                     result += file
                 }
             }
@@ -865,13 +867,20 @@ class WallpaperRepository(
     private fun deleteOwnedLocalCopyIfNeeded(uri: Uri) {
         if (uri.scheme != "file") return
         try {
-            val target = File(uri.path ?: return).canonicalFile
-            val root = localImportDir().canonicalFile
-            if (LocalMediaGuard.owns(root, target)) {
+            val target = File(uri.path ?: return)
+            val root = localImportDir()
+            if (LocalMediaGuard.ownsWithoutAliases(root, target) && target.isFile) {
                 target.delete()
             }
         } catch (_: Exception) {
         }
+    }
+
+    private suspend fun protectedSources(): Set<String> {
+        val session = PlaybackRepository.getInstance(context).getSession()
+        return setOfNotNull(session.appliedUri, session.desiredUri,
+            VideoWallpaperStarter.loadVideoUri(context)?.toString(),
+            VideoWallpaperSettings.loadCurrentWallpaperUri(context))
     }
 
     private suspend fun cleanupOrphanedUriPermissions() = withContext(Dispatchers.IO) {
@@ -880,7 +889,8 @@ class WallpaperRepository(
             val persisted = resolver.persistedUriPermissions
             if (persisted.isNullOrEmpty()) return@withContext
 
-            val dbUris = dao.allUris().toSet()
+            // A temporarily empty tree is still authorized, and the renderer may outlive a rescan.
+            val dbUris = dao.allUris().toSet() + dao.allFolderPermissions().map { it.uri } + protectedSources()
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
 
             for (perm in persisted) {
@@ -914,7 +924,8 @@ class WallpaperRepository(
 
             val persistedUris = currentPersisted.map { it.uri }.toSet()
             val allWallpapers = dao.allSnapshot()
-            val contentWallpapers = allWallpapers.filter { it.uri.startsWith("content://") }
+            val pinned = protectedSources()
+            val contentWallpapers = allWallpapers.filter { it.uri.startsWith("content://") && it.uri !in pinned }
                 .sortedBy { it.addedAt }
 
             var excessCount = currentPersisted.size - safeLimit
@@ -1026,7 +1037,8 @@ class WallpaperRepository(
 
     suspend fun migrateAllIndexToLocal(onProgress: (current: Int, total: Int) -> Unit = { _, _ -> }): Int = withContext(Dispatchers.IO) {
         val all = dao.allSnapshot()
-        val contentWallpapers = all.filter { it.uri.startsWith("content://") }
+        val pinned = protectedSources()
+        val contentWallpapers = all.filter { it.uri.startsWith("content://") && it.uri !in pinned }
         if (contentWallpapers.isEmpty()) return@withContext 0
 
         var migratedCount = 0
@@ -1056,6 +1068,7 @@ class WallpaperRepository(
 
     suspend fun migrateInternalToExternal() = withContext(Dispatchers.IO) {
         val all = dao.allSnapshot()
+        val pinned = protectedSources()
         val internalPrefix = context.filesDir.absolutePath
         val externalDir = context.getExternalFilesDir(null) ?: return@withContext
         val targetDir = File(externalDir, "wallpapers")
@@ -1068,11 +1081,12 @@ class WallpaperRepository(
 
         var changedPlaylistUri = false
         for (wallpaper in all) {
+            if (wallpaper.uri in pinned) continue
             val uri = Uri.parse(wallpaper.uri)
             if (uri.scheme == "file") {
                 val path = uri.path ?: continue
                 val file = File(path)
-                if (LocalMediaGuard.owns(File(internalPrefix, "wallpapers"), file) && file.isFile) {
+                if (LocalMediaGuard.ownsWithoutAliases(File(internalPrefix, "wallpapers"), file) && file.isFile) {
                     // Existing external names are never overwritten, even on a retry after a crash.
                     val candidate = File(targetDir, file.name)
                     val targetFile = if (candidate.exists()) File(targetDir, UUID.randomUUID().toString() + "_" + file.name) else candidate
