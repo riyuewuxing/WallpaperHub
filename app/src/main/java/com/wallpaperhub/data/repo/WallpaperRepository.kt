@@ -54,9 +54,8 @@ class WallpaperRepository(
 
     init {
         repositoryScope.launch {
-            cleanupOrphanedUriPermissions()
             try {
-                importMutex.withLock { migrateInternalToExternal() }
+                migrateInternalToExternal()
                 PlaybackOrderCoordinator.reconcile(context)
             } catch (e: Exception) {
                 android.util.Log.e("WallpaperRepository", "Failed to run internal to external migration (" + e.javaClass.simpleName + ")")
@@ -371,7 +370,9 @@ class WallpaperRepository(
 
         localFiles.forEach { file ->
             val uri = Uri.fromFile(file)
-            if (uri.toString() in existingUris || file.canonicalPath !in localPaths) {
+            // An interrupted relocation is not permission to add a second copy to the carousel.
+            if (uri.toString() in existingUris || MANAGED_TRANSFER.matches(file.name) ||
+                file.canonicalPath !in localPaths) {
                 skipped++
                 return@forEach
             }
@@ -842,12 +843,13 @@ class WallpaperRepository(
         return result
     }
 
-    private fun copyToLocalImportDir(sourceUri: Uri, displayName: String, mime: String): Uri? {
+    private fun copyToLocalImportDir(sourceUri: Uri, displayName: String, mime: String, transfer: Boolean = false): Uri? {
         val importDir = ensureLocalImportDir()
         val safeName = sanitizeFileName(displayName).ifBlank { "wallpaper" }
         val extension = extensionFor(displayName, mime)
         val baseName = LocalMediaGuard.shortStem(safeName.removeSuffix(".$extension"))
-        val target = File(importDir, "${System.currentTimeMillis()}_${UUID.randomUUID()}_$baseName.$extension")
+        val prefix = if (transfer) ".wph-transfer" else System.currentTimeMillis().toString()
+        val target = File(importDir, "${prefix}_${UUID.randomUUID()}_$baseName.$extension")
 
         return try {
             val ok = context.contentResolver.openInputStream(sourceUri)?.use { input ->
@@ -913,72 +915,8 @@ class WallpaperRepository(
             VideoWallpaperSettings.loadCurrentWallpaperUri(context))
     }
 
-    private suspend fun cleanupOrphanedUriPermissions() = withContext(Dispatchers.IO) {
-        try {
-            val resolver = context.contentResolver
-            val persisted = resolver.persistedUriPermissions
-            if (persisted.isNullOrEmpty()) return@withContext
-
-            // A temporarily empty tree is still authorized, and the renderer may outlive a rescan.
-            val dbUris = dao.allUris().toSet() + dao.allFolderPermissions().map { it.uri } + protectedSources()
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-
-            for (perm in persisted) {
-                val permUri = perm.uri
-                val permUriStr = permUri.toString()
-                val isReferenced = dbUris.any { dbUri ->
-                    dbUri == permUriStr ||
-                    dbUri.startsWith(permUriStr + "/") ||
-                    dbUri.startsWith(permUriStr + "%2F")
-                }
-
-                if (!isReferenced) {
-                    try {
-                        resolver.releasePersistableUriPermission(permUri, flags)
-                    } catch (_: SecurityException) {
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private suspend fun makeSpaceForPersistablePermissions(requiredCount: Int) = withContext(Dispatchers.IO) {
-        try {
-            val resolver = context.contentResolver
-            val currentPersisted = resolver.persistedUriPermissions
-            val limit = if (android.os.Build.VERSION.SDK_INT >= 30) 512 else 128
-            val safeLimit = limit - requiredCount - 5
-
-            if (currentPersisted.size <= safeLimit) return@withContext
-
-            val persistedUris = currentPersisted.map { it.uri }.toSet()
-            val allWallpapers = dao.allSnapshot()
-            val pinned = protectedSources()
-            val contentWallpapers = allWallpapers.filter { it.uri.startsWith("content://") && it.uri !in pinned }
-                .sortedBy { it.addedAt }
-
-            var excessCount = currentPersisted.size - safeLimit
-            var changedPlaylistUri = false
-            for (wallpaper in contentWallpapers) {
-                if (excessCount <= 0) break
-
-                val uri = Uri.parse(wallpaper.uri)
-                if (uri !in persistedUris) continue
-
-                val mime = getSafeMimeType(uri)
-                val copiedUri = copyToLocalImportDir(uri, wallpaper.name, mime)
-                if (copiedUri != null) {
-                    if (dao.replaceSource(wallpaper.id, wallpaper.uri, copiedUri.toString()) != 1) continue
-                    if (wallpaper.inPlaylist) changedPlaylistUri = true
-                    releasePersistedReadPermissionIfHeld(uri)
-                    excessCount--
-                }
-            }
-            if (changedPlaylistUri) PlaybackOrderCoordinator.reconcile(context)
-        } catch (_: Exception) {
-        }
-    }
+    // Existing grants are not spare slots. A cold start, a migration or incomplete tree
+    // enumeration must not revoke them. Only explicit removal may release a document URI.
 
     private fun getSafeMimeType(uri: Uri): String {
         var mime = try {
@@ -1065,77 +1003,60 @@ class WallpaperRepository(
         }
     }
 
-    suspend fun migrateAllIndexToLocal(onProgress: (current: Int, total: Int) -> Unit = { _, _ -> }): Int = withContext(Dispatchers.IO) {
-        val all = dao.allSnapshot()
-        val pinned = protectedSources()
-        val contentWallpapers = all.filter { it.uri.startsWith("content://") && it.uri !in pinned }
-        if (contentWallpapers.isEmpty()) return@withContext 0
-
-        var migratedCount = 0
-        var changedPlaylistUri = false
-        val total = contentWallpapers.size
-        for ((index, wallpaper) in contentWallpapers.withIndex()) {
-            val uri = Uri.parse(wallpaper.uri)
-            val mime = getSafeMimeType(uri)
-            val copiedUri = copyToLocalImportDir(uri, wallpaper.name, mime)
-            if (copiedUri != null) {
-                val finalUri = copiedUri
-                val meta = when (wallpaper.type) {
-                    WallpaperType.VIDEO -> extractVideoMeta(finalUri)
-                    WallpaperType.STATIC -> extractImageMeta(finalUri)
+    suspend fun migrateAllIndexToLocal(
+        onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+    ): Int = withContext(Dispatchers.IO) {
+        importMutex.withLock {
+            val pinned = protectedSources()
+            val rows = dao.allSnapshot().filter { it.uri.startsWith("content://") && it.uri !in pinned }
+            var migrated = 0
+            var processed = 0
+            for (page in rows.chunked(512)) {
+                val moves = page.mapNotNull { item ->
+                    val uri = Uri.parse(item.uri)
+                    val copy = copyToLocalImportDir(uri, item.name, getSafeMimeType(uri), transfer = true)
+                    onProgress(++processed, rows.size)
+                    if (copy == null) return@mapNotNull null
+                    val meta = if (item.type == WallpaperType.VIDEO) extractVideoMeta(copy) else extractImageMeta(copy)
+                    PlaybackOrderCoordinator.LocalMove(item.id, item.uri, copy.toString(), meta.first, meta.second, meta.third)
                 }
-                if (dao.replaceSource(wallpaper.id, wallpaper.uri, finalUri.toString(),
-                        meta.first, meta.second, meta.third) != 1) continue
-                if (wallpaper.inPlaylist) changedPlaylistUri = true
-                releasePersistedReadPermissionIfHeld(uri)
-                migratedCount++
+                if (moves.isNotEmpty()) migrated += PlaybackOrderCoordinator.relocate(context, moves)
             }
-            onProgress(index + 1, total)
+            migrated
         }
-        if (changedPlaylistUri) PlaybackOrderCoordinator.reconcile(context)
-        migratedCount
     }
 
     suspend fun migrateInternalToExternal() = withContext(Dispatchers.IO) {
-        val internalPrefix = context.filesDir.absolutePath
-        val full = Uri.fromFile(File(internalPrefix, "wallpapers")).toString() + "/"
-        val all = dao.inDirectory(full) + dao.inDirectory(full.replaceFirst("file:///", "file:/"))
-        if (all.isEmpty()) return@withContext
-        val pinned = protectedSources()
-        val externalDir = context.getExternalFilesDir(null) ?: return@withContext
-        val targetDir = File(externalDir, "wallpapers")
-        if (!targetDir.exists()) {
-            try {
-                targetDir.mkdirs()
-            } catch (_: Exception) {}
-        }
-        if (!targetDir.exists()) return@withContext
-
-        var changedPlaylistUri = false
-        for (wallpaper in all) {
-            if (wallpaper.uri in pinned) continue
-            val uri = Uri.parse(wallpaper.uri)
-            if (uri.scheme == "file") {
-                val path = uri.path ?: continue
-                val file = File(path)
-                if (LocalMediaGuard.ownsWithoutAliases(File(internalPrefix, "wallpapers"), file) && file.isFile) {
-                    // Existing external names are never overwritten, even on a retry after a crash.
-                    val candidate = File(targetDir, file.name)
-                    val targetFile = if (candidate.exists()) File(targetDir, UUID.randomUUID().toString() + "_" + file.name) else candidate
-                    val copied = runCatching { file.inputStream().use { LocalMediaGuard.copy(it, targetFile) } }
+        importMutex.withLock {
+            val internalDir = File(context.filesDir, "wallpapers")
+            val full = Uri.fromFile(internalDir).toString() + "/"
+            val all = dao.inDirectory(full) + dao.inDirectory(full.replaceFirst("file:///", "file:/"))
+            if (all.isEmpty()) return@withLock
+            val pinned = protectedSources()
+            val externalDir = context.getExternalFilesDir(null) ?: return@withLock
+            val targetDir = File(externalDir, "wallpapers")
+            if (!targetDir.isDirectory && !targetDir.mkdirs()) return@withLock
+            for (page in all.chunked(512)) {
+                val moves = page.mapNotNull { item ->
+                    if (item.uri in pinned) return@mapNotNull null
+                    val file = File(Uri.parse(item.uri).path ?: return@mapNotNull null)
+                    if (!LocalMediaGuard.ownsWithoutAliases(internalDir, file) || !file.isFile) return@mapNotNull null
+                    val extension = extensionFor(file.name, if (item.type == WallpaperType.VIDEO) "video/mp4" else "image/jpeg")
+                    val stem = LocalMediaGuard.shortStem(file.nameWithoutExtension)
+                    val target = File(targetDir, ".wph-transfer_${UUID.randomUUID()}_$stem.$extension")
+                    val copied = runCatching { file.inputStream().use { LocalMediaGuard.copy(it, target) } }
                         .getOrDefault(false)
-                    if (copied && dao.replaceSource(wallpaper.id, wallpaper.uri, Uri.fromFile(targetFile).toString()) == 1) {
-                        if (wallpaper.inPlaylist) changedPlaylistUri = true
-                        // Keep the original until an explicit, separately confirmed cleanup. The
-                        // active service or a rollback may still have that URI open.
-                    }
+                    // The original is retained. A previously active renderer may still have it open.
+                    if (copied) PlaybackOrderCoordinator.LocalMove(item.id, item.uri, Uri.fromFile(target).toString())
+                    else null
                 }
+                if (moves.isNotEmpty()) PlaybackOrderCoordinator.relocate(context, moves)
             }
         }
-        if (changedPlaylistUri) PlaybackOrderCoordinator.reconcile(context)
     }
 
     companion object {
+        private val MANAGED_TRANSFER = Regex("""\.wph-transfer_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}_.+""")
         @Volatile
         private var INSTANCE: WallpaperRepository? = null
 

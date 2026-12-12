@@ -613,7 +613,10 @@ class PlaybackRepository private constructor(
         }
     }
 
-    suspend fun syncPlaylist(queue: List<String>, currentUri: String? = null, position: Int = -1): Long {
+    suspend fun syncPlaylist(
+        queue: List<String>, currentUri: String? = null, position: Int = -1,
+        preserveIntent: Boolean = false,
+    ): Long {
         val db = AppDatabase.getInstance(context)
         return db.withTransaction {
             val previous = dao.getPlaylistState()
@@ -653,7 +656,7 @@ class PlaybackRepository private constructor(
             // owns REQUESTED -> PREPARING -> ... phase transitions.
             dao.upsertSession(
                 session.copy(
-                    desiredUri = requestedCurrent ?: session.desiredUri,
+                    desiredUri = if (preserveIntent) session.desiredUri else requestedCurrent ?: session.desiredUri,
                     phase = session.phase,
                     queueRevision = revision,
                     queue = emptyList(),

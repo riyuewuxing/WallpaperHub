@@ -121,6 +121,61 @@ class MediaContract {
             " visual="+visual.groups.size+" unreadable="+visual.failed+" reused="+visual.reused+" unchanged=40")
         Unit
     }
+    @Test fun relocateWithoutLosingPositions() = runBlocking {
+        checkSynthetic()
+        repo.migrateInternalToExternal()
+        val dir = File(app.filesDir,"wallpapers").apply { mkdirs() }
+        val original = File(dir,"selected.png")
+        val source = dao.findById("fixture-2")!!
+        val pinned = dao.findById("fixture-1")!!
+        val raw = File(Uri.parse(source.uri).path!!)
+        raw.copyTo(original)
+        val trial = source.copy(id="fixture-internal",uri=Uri.fromFile(original).toString(),
+            inPlaylist=false,playlistOrder=0L,groupTag="Travel",playlistBaseOrder=909L)
+        check(dao.insert(trial) != -1L)
+        coord.switchMode(app,VideoWallpaperSettings.PlaybackMode.SHUFFLE)
+        coord.updateWeight(app,true,3)
+        coord.addMembers(app,listOf(trial))
+        val plan = playback.getPlaylistState()!!
+        val cursor = plan.queue.lastIndexOf(pinned.uri)
+        check(cursor>0)
+        playback.markRuntimeApplied(pinned.uri,cursor,expectedRevision=plan.revision)
+        val before = playback.getPlaylistState()!!
+        val session = playback.getSession()
+        assertEquals(3,before.queue.count { it == trial.uri })
+        val oldRow = dao.findById(trial.id)!!
+        assertEquals(0,coord.relocate(app,listOf(
+            PlaybackOrderCoordinator.LocalMove(pinned.id,pinned.uri,"file:///not-used"),
+            PlaybackOrderCoordinator.LocalMove(trial.id,"file:///stale","file:///not-used"))))
+        assertEquals(before,playback.getPlaylistState())
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER late_abort BEFORE INSERT ON playlist_state BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        try {
+            check(runCatching { repo.migrateInternalToExternal() }.isFailure)
+            assertEquals(oldRow,dao.findById(trial.id))
+            assertEquals(before,playback.getPlaylistState())
+            assertEquals(0,repo.syncLocalImportDir().addedTotal)
+        } finally { sql.execSQL("DROP TRIGGER late_abort") }
+        repo.migrateInternalToExternal()
+        val now = dao.findById(trial.id)!!
+        assertNotEquals(oldRow.uri,now.uri)
+        assertEquals(oldRow.copy(uri=now.uri),now)
+        val after = playback.getPlaylistState()!!
+        assertEquals(before.queue.map { if (it==trial.uri) now.uri else it },after.queue)
+        assertEquals(cursor,after.currentIndex)
+        assertTrue(after.revision>before.revision)
+        assertEquals(session.appliedUri,playback.getSession().appliedUri)
+        assertEquals(session.desiredUri,playback.getSession().desiredUri)
+        assertArrayEquals(original.readBytes(),File(Uri.parse(now.uri).path!!).readBytes())
+        assertEquals(0,repo.syncLocalImportDir().addedTotal)
+        assertEquals(1,repo.deleteMany(listOf(now)))
+        assertTrue(original.exists())
+        assertTrue(original.delete()) // only this test's generated source
+        assertEquals(40,dao.count())
+        Log.i("WPH_EXTRA","retarget: rollback + preserved three occurrences, original bytes, crop/group/base, cursor="+cursor)
+        Unit
+    }
+
     @Test fun realPersistentCoordinator() = runBlocking {
         checkSynthetic()
         val count=10_000

@@ -14,6 +14,7 @@ import com.wallpaperhub.wallpaper.VideoWallpaperSettings.PlaybackMode as Mode
 import com.wallpaperhub.playback.model.PlaybackMode as DomainPlaybackMode
 import com.wallpaperhub.playback.telemetry.WallpaperDebugLog
 import com.wallpaperhub.wallpaper.VideoWallpaperSettings
+import com.wallpaperhub.wallpaper.VideoWallpaperStarter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -247,6 +248,45 @@ object PlaybackOrderCoordinator {
         val patches = old.filter { it.uri in removed }.map { OrderPatch(it.id, false, 0) }
         check(dao.setOrder(patches) == patches.size)
         return publish(rows, plan, changed = previous in removed)
+    }
+
+    internal data class LocalMove(
+        val id: String, val original: String, val copy: String,
+        val width: Int? = null, val height: Int? = null, val duration: Long? = null,
+    )
+
+    /**
+     * Copying is slow, so the owner stages bytes before this transaction. Re-check identity
+     * and current/pending targets here. Retarget *all* positions in the already generated
+     * plan without re-shuffling, changing the cursor or acknowledging a frame.
+     */
+    internal suspend fun relocate(context: Context, moves: List<LocalMove>): Int = write(context) {
+        val session = repo.getSession()
+        val pinned = setOfNotNull(session.appliedUri, session.desiredUri,
+            VideoWallpaperStarter.loadVideoUri(app)?.toString(),
+            VideoWallpaperSettings.loadCurrentWallpaperUri(app))
+        val state = repo.getPlaylistState()
+        val byId = dao.findByIds(moves.map { it.id }).associateBy { it.id }
+        val updates = LinkedHashMap<String, String>()
+        var count = 0
+        for (move in moves) {
+            val row = byId[move.id] ?: continue
+            if (row.uri != move.original || move.original in pinned || move.original == move.copy) continue
+            if (row.inPlaylist && (state == null ||
+                    !PlaybackRuntimePolicy.canCommitRuntimePosition(session.commandId, session.phase))) continue
+            if (dao.replaceSource(row.id, row.uri, move.copy, move.width, move.height, move.duration) == 1) {
+                if (row.inPlaylist) updates[row.uri] = move.copy
+                count++
+            }
+        }
+        if (updates.isNotEmpty()) {
+            checkNotNull(state)
+            val translated = state.queue.map { updates[it] ?: it }
+            check(translated.distinct() == dao.playlistUriSnapshot())
+            val target = state.currentUri?.let { updates[it] ?: it }
+            repo.syncPlaylist(translated, target, state.currentIndex, preserveIntent = true)
+        }
+        count
     }
 
     internal suspend fun previewMix(context: Context, mix: MixSummary): MixOffer = write(context) {
