@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: wallpaperhub-v2-avd-${{ github.ref }}
+  group: wallpaperhub-v2-avd2-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
