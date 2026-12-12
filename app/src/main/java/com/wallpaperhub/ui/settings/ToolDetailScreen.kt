@@ -22,6 +22,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -120,6 +123,9 @@ private fun StorageSettings(
         Text("这里只管理 WallpaperHub 自己保存的本地副本和可重新生成的运行缓存，不碰系统相册原文件。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
         SettingMetric(title = "本地副本", value = stats?.let { "${it.fileCount} 个文件 · ${MediaMetadataFormatter.formatBytes(it.totalBytes)}" } ?: "正在读取")
         SettingMetric(title = "运行缓存", value = cacheSize)
+        var inspect by remember { mutableStateOf(false) }
+        if (inspect) CopyCheckSheet { inspect = false }
+        OutlinedButton(onClick = { inspect = true }) { Text("检查副本可读性") }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = vm::refreshLocalCopyStats) { Text("刷新统计") }
             OutlinedButton(onClick = vm::clearAppCaches) { Text("清理缓存") }

@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.retryWhen
 /** Only these columns can change while updating a queue; never rewrite a stale media row. */
 data class OrderPatch(val id: String, val inPlaylist: Boolean, val playlistOrder: Long)
 
+data class CopyRecord(val id: String, val uri: String, val name: String, val isFavorite: Boolean, val inPlaylist: Boolean)
+
 data class PlaylistUri(val id: String, val uri: String, val playlistOrder: Long)
 
 /** Wallpaper table DAO. */
@@ -175,15 +177,28 @@ interface WallpaperDao {
     suspend fun updateTransform(id: String, scale: Float, x: Float, y: Float, mode: String)
 
 
+    @Query("SELECT id, uri, name, isFavorite, inPlaylist FROM wallpapers ORDER BY id LIMIT :n")
+    suspend fun firstCopyRecords(n: Int): List<CopyRecord>
+
+    @Query("SELECT id, uri, name, isFavorite, inPlaylist FROM wallpapers WHERE id > :id ORDER BY id LIMIT :n")
+    suspend fun moreCopyRecords(id: String, n: Int): List<CopyRecord>
+
+    @Transaction
+    suspend fun copyRecords(): List<CopyRecord> = WallpaperPageReader.seek(
+        first = { firstCopyRecords(it) },
+        tied = { _, _ -> emptyList() },
+        beyond = { last, n -> moreCopyRecords(last.id, n) },
+    )
+
     @Query("SELECT uri FROM wallpapers ORDER BY uri LIMIT :n")
-    suspend fun firstUris(n: Int): List<String>
+    suspend fun firstLibraryUris(n: Int): List<String>
 
     @Query("SELECT uri FROM wallpapers WHERE uri > :after ORDER BY uri LIMIT :n")
     suspend fun nextUris(after: String, n: Int): List<String>
 
     @Transaction
     suspend fun allUris(): List<String> = WallpaperPageReader.seek(
-        first = { firstUris(it) },
+        first = { firstLibraryUris(it) },
         tied = { _, _ -> emptyList() }, // UNIQUE index
         beyond = { last, n -> nextUris(last, n) },
     )
