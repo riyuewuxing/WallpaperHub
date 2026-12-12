@@ -28,7 +28,7 @@ class UiJourney {
     private val inst = InstrumentationRegistry.getInstrumentation()
     private val app = inst.targetContext
     private val ui = inst.uiAutomation
-    private val out by lazy { File(app.getExternalFilesDir(null),"qa").apply { mkdirs() } }
+    private val out by lazy { File(app.externalMediaDirs.first(),"qa").apply { mkdirs() } }
     private val room by lazy { AppDatabase.getInstance(app) }
     private val dao by lazy { room.wallpaperDao() }
     private val plans by lazy { PlaybackRepository.getInstance(app) }

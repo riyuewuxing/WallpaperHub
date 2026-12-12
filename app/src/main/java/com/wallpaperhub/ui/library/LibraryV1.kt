@@ -1,6 +1,8 @@
 package com.wallpaperhub.ui.library
 
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.semantics.semantics
@@ -868,7 +870,8 @@ private fun FilterSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 OutlinedButton(onClick = onReset, modifier = Modifier.weight(1f)) { Text("重置") }
-                Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("查看 $resultCount 项") }
+                Button(onClick = onDismiss, modifier = Modifier.weight(1f)
+                    .semantics { liveRegion = LiveRegionMode.Polite }) { Text("查看 $resultCount 项") }
             }
         }
     }

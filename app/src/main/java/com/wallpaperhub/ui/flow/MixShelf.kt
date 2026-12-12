@@ -12,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,7 +42,8 @@ private fun message(error: Exception): String = when (error) {
 
 @Composable
 internal fun SaveMixDialog(
-    selection: List<WallpaperEntity>, fromQueue: Boolean, onDismiss: () -> Unit, onSaved: () -> Unit,
+    selection: List<WallpaperEntity>, fromQueue: Boolean, onDismiss: () -> Unit,
+    onSaving: (Boolean) -> Unit = {}, onSaved: () -> Unit,
 ) {
     val context = LocalContext.current
     val library = remember(context) { MixLibrary(context) }
@@ -54,37 +57,61 @@ internal fun SaveMixDialog(
     var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text("存为片单") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("保存 ${total ?: "…"} 张壁纸的名单，不复制原文件。之后在「轮播 → 片单」切换。")
-                OutlinedTextField(
-                    value = name, onValueChange = { name = it; error = null },
-                    label = { Text("片单名称") }, placeholder = { Text("例如：夜色与海") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !saving,
-                )
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    val form: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("保存 ${total ?: "…"} 张壁纸的名单，不复制原文件。之后在「轮播 → 片单」切换。")
+            OutlinedTextField(
+                value = name, onValueChange = { name = it; error = null },
+                label = { Text("片单名称") }, placeholder = { Text("例如：夜色与海") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !saving,
+            )
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+    val submit: () -> Unit = {
+        if (!saving) {
+            saving = true
+            onSaving(true)
+            scope.launch {
+                try {
+                    library.save(name, captured, fromQueue)
+                    onSaved()
+                } catch (e: Exception) {
+                    error = message(e)
+                } finally { saving = false; onSaving(false) }
             }
-        },
-        confirmButton = {
-            TextButton(enabled = !saving && name.isNotBlank() && (total ?: 0) > 0, onClick = {
-                if (!saving) {
-                    saving = true
-                    scope.launch {
-                        try {
-                            library.save(name, captured, fromQueue)
-                            onSaved()
-                        } catch (e: Exception) {
-                            error = message(e)
-                        } finally { saving = false }
-                    }
-                }
-            }) { Text(if (saving) "保存中" else "保存片单") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("取消") } },
-    )
+        }
+    }
+    val ready = !saving && name.isNotBlank() && (total ?: 0) > 0
+    val action = if (saving) "保存中" else "保存片单"
+    if (fromQueue) {
+        ShelfPrompt("存为片单", action, ready, saving, onDismiss, submit, form)
+    } else {
+        AlertDialog(onDismissRequest = { if (!saving) onDismiss() },
+            title = { Text("存为片单") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { form() } },
+            confirmButton = { TextButton(enabled = ready, onClick = submit) { Text(action) } },
+            dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("取消") } })
+    }
+}
+
+/** Keep focus in one accessible window when switching between list, review and confirmation. */
+@Composable
+private fun ShelfPrompt(
+    title: String, action: String, ready: Boolean, busy: Boolean,
+    cancel: () -> Unit, submit: () -> Unit, content: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
+        .padding(20.dp, 4.dp, 20.dp, 28.dp).semantics { paneTitle = title },
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineSmall,
+            maxLines = 3, overflow = TextOverflow.Ellipsis)
+        content()
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)) {
+            TextButton(onClick = cancel, enabled = !busy) { Text("取消") }
+            Button(onClick = submit, enabled = ready && !busy) { Text(action) }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -110,9 +137,40 @@ internal fun MixShelf(queue: List<WallpaperEntity>, onDismiss: () -> Unit, onAct
         }
     }
     ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true,
+            confirmValueChange = { it != SheetValue.Hidden || !busy }),
         contentWindowInsets = { sheetContentInsets() }) {
         MatchSheetSystemBars()
+        val preview = offer
+        val remove = forgetting
+        if (saving) {
+            SaveMixDialog(queue, true, { saving = false }, onSaving = { busy = it }) {
+                saving = false
+                feedback = "已保存当前片单"
+            }
+            return@ModalBottomSheet
+        }
+        if (preview != null) {
+            ShelfPrompt(preview.mix.name, "替换轮播", preview.media > 0, busy,
+                cancel = { offer = null },
+                submit = {
+                    offer = null
+                    runAction {
+                        val result = PlaybackOrderCoordinator.activateMix(context, preview)
+                        onActivated(result.queueSize)
+                    }
+                }) { OfferBody(preview) }
+            return@ModalBottomSheet
+        }
+        if (remove != null) {
+            ShelfPrompt("移除这份片单？", "移除片单", true, busy,
+                cancel = { forgetting = null },
+                submit = {
+                    forgetting = null
+                    runAction { library.forget(remove); feedback = "已移除片单" }
+                }) { Text("仅移除「${remove.name}」的名单。当前轮播、图库和原文件不变。") }
+            return@ModalBottomSheet
+        }
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
@@ -154,38 +212,12 @@ internal fun MixShelf(queue: List<WallpaperEntity>, onDismiss: () -> Unit, onAct
             }
         }
     }
-    if (saving) SaveMixDialog(queue, true, { saving = false }) {
-        saving = false
-        feedback = "已保存当前片单"
-    }
-    forgetting?.let { mix ->
-        AlertDialog(onDismissRequest = { forgetting = null }, title = { Text("移除这份片单？") },
-            text = { Text("仅移除「${mix.name}」的名单。当前轮播、图库和原文件不变。", maxLines = 6) },
-            confirmButton = { TextButton(onClick = {
-                forgetting = null
-                runAction { library.forget(mix); feedback = "已移除片单" }
-            }) { Text("移除片单") } },
-            dismissButton = { TextButton(onClick = { forgetting = null }) { Text("取消") } })
-    }
-    offer?.let { preview ->
-        AlertDialog(onDismissRequest = { offer = null }, title = {
-            Text(preview.mix.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }, text = { OfferBody(preview) }, confirmButton = {
-            TextButton(enabled = preview.media > 0 && !busy, onClick = {
-                offer = null
-                runAction {
-                    val result = PlaybackOrderCoordinator.activateMix(context, preview)
-                    onActivated(result.queueSize)
-                }
-            }) { Text("替换轮播") }
-        }, dismissButton = { TextButton(onClick = { offer = null }) { Text("取消") } })
-    }
 }
 
 @Composable
 private fun OfferBody(offer: MixOffer) {
     val context = LocalContext.current
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (offer.covers.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 offer.covers.forEach { item ->

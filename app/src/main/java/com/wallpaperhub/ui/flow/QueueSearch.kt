@@ -7,6 +7,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,7 +64,8 @@ internal fun QueueSearch(index: QueueIndex, onDismiss: () -> Unit, browse: (Int)
                 hits == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 hits.isEmpty() -> item { Text("没有匹配的位置，试试 #1 或取消筛选。") }
                 else -> {
-                    item { Text("共 ${hits.size} 个位置", color = MaterialTheme.colorScheme.primary) }
+                    item { Text("共 ${hits.size} 个位置", color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                     items(hits.size, key = { hits[it] }) { row ->
                         val slot = hits[row]
                         val media = index.slots[slot]
