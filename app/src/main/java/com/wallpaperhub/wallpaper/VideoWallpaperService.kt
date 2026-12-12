@@ -1636,6 +1636,7 @@ class VideoWallpaperService : WallpaperService() {
                         val source = GLVideoRenderer.VideoDecoderRenderSource(
                             this@VideoWallpaperService,
                             entry.uri,
+                            resumePermitted = { currentGen == playGeneration && allowVideoLocked() },
                             onVideoLoop = {
                                 if (currentGen == playGeneration &&
                                     WallpaperVisibilityPolicy.shouldAdvanceAtVideoBoundary(

@@ -92,6 +92,8 @@ class CloudProbe {
         val loops = AtomicInteger()
         val codes = ConcurrentHashMap.newKeySet<Long>()
         val drawn = AtomicInteger()
+        val changes = AtomicInteger()
+        var lastCrc = -1L
         val confirmed = CountDownLatch(1)
         val failed = AtomicReference<String?>(null)
         val allowed = AtomicBoolean()
@@ -106,6 +108,8 @@ class CloudProbe {
                     repeat(3) { crc.update(pixels.get(start+it).toInt()) }
                 }
                 codes.add(crc.value)
+                if (lastCrc != crc.value) changes.incrementAndGet()
+                lastCrc = crc.value
                 drawn.incrementAndGet()
             }
         }, Handler(sink.looper))
@@ -127,13 +131,14 @@ class CloudProbe {
         fun resumeAndVerify() {
             val previous = counts.get()
             val startDrawn = drawn.get()
-            val startDistinct = codes.size
+            val startDistinct = changes.get()
             apply(true, true)
             Thread.sleep(1500)
             Log.i("WPH_QA", "resume: callbacks="+(counts.get()-previous)+" drawn="+
-                (drawn.get()-startDrawn)+" rgbKeys="+codes.size+" prior="+startDistinct)
+                (drawn.get()-startDrawn)+" changedRGB="+(changes.get()-startDistinct))
             assertTrue(counts.get() - previous >= 3)
             assertTrue(drawn.get() - startDrawn >= 3)
+            assertTrue(changes.get() - startDistinct >= 3)
         }
         fun verifyPause() {
             Thread.sleep(850)

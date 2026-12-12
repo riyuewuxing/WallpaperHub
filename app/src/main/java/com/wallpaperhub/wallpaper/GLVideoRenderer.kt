@@ -1009,6 +1009,7 @@ class GLVideoRenderer(
     class VideoDecoderRenderSource(
         private val context: Context,
         private val videoUri: android.net.Uri,
+        private val resumePermitted: () -> Boolean = { true },
         private val onVideoLoop: () -> Unit = {},
         private val onDecodeFailure: () -> Unit = {},
         private val onFrameReady: () -> Unit,
@@ -1016,6 +1017,8 @@ class GLVideoRenderer(
         internal val debugId = WallpaperDebugLog.nextId("decoder")
         internal val debugUri = WallpaperDebugLog.uri(videoUri)
         private val createdAtMs = SystemClock.elapsedRealtime()
+        @Volatile private var resumeEpoch = 0L
+        private var resumeHandler: Handler? = null
         private var frameCount = 0L
         private var textureNs = 0L
         private var presentedNs = 0L
@@ -1130,6 +1133,7 @@ class GLVideoRenderer(
 
             val renderLooper = Looper.myLooper() ?: Looper.getMainLooper()
             val renderHandler = Handler(renderLooper)
+            resumeHandler = renderHandler
             val decoderHandler = media3ApplicationHandler
             playerHandler = decoderHandler
 
@@ -1361,13 +1365,36 @@ class GLVideoRenderer(
         override fun hasValidFrame(): Boolean = !isReleased && frameAvailable
 
         fun pause() {
+            resumeEpoch++
             playWhenReady = false
             postPlayerCommand("pause") { it.playWhenReady = false }
         }
 
         fun resume() {
+            val wasPaused = !playWhenReady
             playWhenReady = true
             postPlayerCommand("resume") { it.playWhenReady = true }
+            if (!wasPaused || !frameAvailable || isReleased) return
+            // On older codecs buffers delivered between pause and the next resume can fill the
+            // producer while the surface is dormant. Drain the last queued buffer on the GL
+            // thread and allow exactly one same-position resync if no new callback arrives.
+            val epoch = ++resumeEpoch
+            val before = frameCount
+            val handler = resumeHandler ?: return
+            handler.post {
+                if (!isReleased && playWhenReady && epoch == resumeEpoch && resumePermitted()) onFrameReady()
+            }
+            handler.postDelayed({
+                if (isReleased || !playWhenReady || epoch != resumeEpoch ||
+                    frameCount != before || !resumePermitted()) return@postDelayed
+                WallpaperDebugLog.w("decoder", "resume_no_new_frame", "decoder" to debugId,
+                    "callbacks" to frameCount)
+                postPlayerCommand("resume_resync") { exo ->
+                    if (!isReleased && playWhenReady && epoch == resumeEpoch && exo.isCurrentMediaItemSeekable) {
+                        exo.seekTo(exo.currentPosition)
+                    }
+                }
+            }, 640L)
         }
 
         private fun postPlayerCommand(name: String, action: (ExoPlayer) -> Unit) {

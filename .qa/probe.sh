@@ -49,5 +49,5 @@ adb logcat -b crash -d > out/crash.log
 grep -q 'OK (2 tests)' out/realProbe.log || echo 'instrumentation failed' > out/fail.txt
 adb shell am instrument -w -e class com.wallpaperhub.PublicFixture com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee out/fixture.log
 grep -q 'OK (1 test)' out/fixture.log
-python3 .qa/visit.py
+python3 .qa/inspect.py
 test ! -s out/fail.txt
