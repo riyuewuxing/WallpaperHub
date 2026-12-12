@@ -11,6 +11,29 @@ internal object LocalMediaGuard {
         child != parent && child.path.startsWith(parent.path + File.separator)
     } catch (_: Exception) { false }
 
+    /** Cache roots may contain aliases. Never follow one, even if it points back under the root. */
+    fun inspectCache(root: File, evict: Boolean): Pair<Long, Boolean> {
+        var size = 0L
+        var complete = true
+        fun visit(directory: File, depth: Int) {
+            val entries = if (depth < 24) directory.listFiles() else null
+            if (entries == null) { complete = false; return }
+            for (child in entries) {
+                if (evict && depth == 0 && child.name == "image_cache") continue
+                if (child.canonicalFile != child.absoluteFile || !owns(root, child)) {
+                    complete = false
+                    continue
+                }
+                if (child.isDirectory) visit(child, depth + 1) else size += child.length()
+                if (evict && !child.delete() && child.exists()) complete = false
+            }
+        }
+        try {
+            if (root.exists()) visit(root.canonicalFile, 0)
+        } catch (_: Exception) { complete = false }
+        return size to complete
+    }
+
     /** Leave room for the millis/UUID prefix and extension on a 255-byte filesystem. */
     fun shortStem(stem: String): String {
         var end = stem.length.coerceAtMost(80)

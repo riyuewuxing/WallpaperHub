@@ -29,7 +29,9 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -88,7 +90,8 @@ fun PlaybackStatusPillV2(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
-            Text(label, color = Color.White.copy(alpha = 0.92f), style = MaterialTheme.typography.labelMedium)
+            Text(label, color = visuals.textPrimary, style = MaterialTheme.typography.labelMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -143,9 +146,12 @@ fun NowPlayingHeroV2(
                     .background(visuals.surfaceHigh)
                     .then(if (onOpenFlow != null) Modifier.clickable { onOpenFlow.invoke() } else Modifier),
             ) {
+                val unavailable = remember(current?.id, current?.uri) { mutableStateOf(false) }
                 if (current != null && heroRequest != null) {
                     AsyncImage(
                         model = heroRequest,
+                        onError = { unavailable.value = true },
+                        onSuccess = { unavailable.value = false },
                         contentDescription = current.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -166,6 +172,23 @@ fun NowPlayingHeroV2(
                         ),
                 )
 
+                if (current == null || unavailable.value) {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(if (unavailable.value) Icons.Default.ErrorOutline else Icons.Default.PhotoLibrary,
+                            contentDescription = null, tint = visuals.textSecondary, modifier = Modifier.size(32.dp))
+                        Text(
+                            if (unavailable.value) "暂时无法读取预览" else "应用后在这里预览",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.textPrimary,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
                 PlaybackStatusPillV2(
                     phase = phase,
                     errorMessage = errorMessage,

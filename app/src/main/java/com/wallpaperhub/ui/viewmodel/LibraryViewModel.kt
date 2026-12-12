@@ -524,7 +524,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
         viewModelScope.launch(Dispatchers.IO) {
             var totalBytes = 0L
             val cacheDirs = listOf(appContext.cacheDir, appContext.externalCacheDir).filterNotNull()
-            for (dir in cacheDirs) totalBytes += dir.walkTopDown().sumOf { if (it.isFile) it.length() else 0L }
+            for (dir in cacheDirs) totalBytes += com.wallpaperhub.data.repo.LocalMediaGuard.inspectCache(dir, false).first
             _cacheSize.value = formatBytes(totalBytes)
         }
     }
@@ -544,10 +544,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
             try {
                 listOfNotNull(appContext.cacheDir, appContext.externalCacheDir).forEach { directory ->
                     // Keep cache roots usable by open stores. Never traverse a path alias.
-                    directory.listFiles().orEmpty().forEach { file ->
-                        if (!com.wallpaperhub.data.repo.LocalMediaGuard.owns(directory, file) ||
-                            (file.name != "image_cache" && !file.deleteRecursively())) cleared = false
-                    }
+                    if (!com.wallpaperhub.data.repo.LocalMediaGuard.inspectCache(directory, true).second) cleared = false
                 }
             } catch (e: Throwable) {
                 cleared = false

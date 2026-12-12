@@ -27,6 +27,25 @@ class LocalMediaGuardTest {
         assertFalse(LocalMediaGuard.owns(root, File(root, "../private.png")))
     }
 
+    @Test fun cacheCleanupProtectsNestedAliasesAndLiveImageStore() {
+        val cache = temp.newFolder()
+        val nested = File(cache, "nested").apply { mkdirs() }
+        val keep = temp.newFolder()
+        File(keep, "original").writeText("protected")
+        val store = File(cache, "image_cache").apply { mkdirs() }
+        File(store, "live").writeText("123")
+        File(nested, "regular").writeText("abcde")
+        val ptr = File(nested, "alias")
+        java.nio.file.Files.createSymbolicLink(ptr.toPath(), keep.toPath())
+        try {
+            assertEquals(8L, LocalMediaGuard.inspectCache(cache, false).first)
+            assertFalse(LocalMediaGuard.inspectCache(cache, true).second)
+            assertTrue(File(store, "live").exists())
+            assertEquals("protected", File(keep, "original").readText())
+            assertFalse(File(nested, "regular").exists())
+        } finally { ptr.delete() }
+    }
+
     @Test fun partialCopyAndCollisionsNeverReplaceData() {
         val dir = temp.newFolder()
         val file = File(dir, "x.png")

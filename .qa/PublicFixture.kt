@@ -54,6 +54,10 @@ class PublicFixture {
             PlaybackOrderCoordinator.addMembers(context, items.take(8))
             VideoWallpaperSettings.updateRotateInterval(context, 30)
             VideoWallpaperStarter.saveVideoUri(context, Uri.parse(items.first().uri))
+            // Instrumentation death does not deliver an Activity's onStop. Flush our synthetic seed.
+            check(VideoWallpaperSettings.prefs(context).edit().putBoolean("fixture-flushed", true).commit())
+            assertEquals(30, VideoWallpaperSettings.read(context).rotateIntervalSeconds)
+            assertEquals(items.first().uri, VideoWallpaperStarter.loadVideoUri(context).toString())
             assertEquals(8, dao.playlistSnapshot().size)
         }
     }

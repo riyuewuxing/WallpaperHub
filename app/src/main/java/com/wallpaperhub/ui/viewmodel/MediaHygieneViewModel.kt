@@ -157,7 +157,7 @@ class MediaHygieneViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 MediaHygieneState.Ready(groups, emptySet(), scan.analyzed + scan.reused, scan.failed)
             }.onSuccess { _state.value = it }
-                .onFailure { _state.value = MediaHygieneState.Failed(it.message ?: "重复内容扫描失败") }
+                .onFailure { _state.value = MediaHygieneState.Failed("重复内容扫描失败，请检查空间和文件权限后重试") }
         }
     }
 
@@ -183,7 +183,7 @@ class MediaHygieneViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 VisualHygieneState.Ready(groups, emptySet(), scannedCount, scan.failed)
             }.onSuccess { _visualState.value = it }
-                .onFailure { _visualState.value = VisualHygieneState.Failed(it.message ?: "相似内容扫描失败") }
+                .onFailure { _visualState.value = VisualHygieneState.Failed("相似内容扫描失败，请检查空间和文件权限后重试") }
         }
     }
 
@@ -210,7 +210,7 @@ class MediaHygieneViewModel(app: Application) : AndroidViewModel(app) {
                     .toList()
                 QualityHygieneState.Ready(items, emptySet(), scan.analyzed + scan.reused, scan.failed)
             }.onSuccess { _qualityState.value = it }
-                .onFailure { _qualityState.value = QualityHygieneState.Failed(it.message ?: "画质分析失败") }
+                .onFailure { _qualityState.value = QualityHygieneState.Failed("画质分析失败，请检查空间和文件权限后重试") }
         }
     }
 
@@ -446,12 +446,21 @@ class MediaHygieneViewModel(app: Application) : AndroidViewModel(app) {
     private fun removeSafely(entities: List<WallpaperEntity>, onComplete: (Int) -> Unit, rescan: () -> Unit) {
         if (entities.isEmpty()) return
         viewModelScope.launch {
-            val latestSession = withContext(Dispatchers.IO) { playbackRepo.getSession() }
-            val liveUris = setOfNotNull(latestSession.appliedUri, latestSession.desiredUri)
-            val safeEntities = entities.filterNot { it.uri in liveUris }
-            if (safeEntities.isEmpty()) return@launch
-            val removed = wallpaperRepo.deleteMany(safeEntities)
-            onComplete(removed)
+            try {
+                val latestSession = withContext(Dispatchers.IO) { playbackRepo.getSession() }
+                val liveUris = setOfNotNull(latestSession.appliedUri, latestSession.desiredUri)
+                val safeEntities = entities.filterNot { it.uri in liveUris }
+                val removed = if (safeEntities.isEmpty()) 0 else wallpaperRepo.deleteMany(safeEntities)
+                val message = if (removed < entities.size) "已移除 $removed 项，跳过正在使用或已变更的项目"
+                    else "已移除 $removed 项"
+                android.widget.Toast.makeText(wallpaperHubApp, message, android.widget.Toast.LENGTH_SHORT).show()
+                onComplete(removed)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(wallpaperHubApp,
+                    "移除未完成，将重新检查图库。请确认文件权限与存储空间。", android.widget.Toast.LENGTH_LONG).show()
+            }
             rescan()
         }
     }
