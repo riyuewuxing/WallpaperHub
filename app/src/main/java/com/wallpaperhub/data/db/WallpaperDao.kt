@@ -12,6 +12,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 
+/** Only these columns can change while updating a queue; never rewrite a stale media row. */
+data class OrderPatch(val id: String, val inPlaylist: Boolean, val playlistOrder: Long)
+
 /** Wallpaper table DAO. */
 @Dao
 interface WallpaperDao {
@@ -95,8 +98,8 @@ interface WallpaperDao {
     @Query("UPDATE wallpapers SET isFavorite = NOT isFavorite WHERE id IN (:ids)")
     suspend fun flipFavoriteBatch(ids: List<String>)
 
-    @Query("UPDATE wallpapers SET inPlaylist = :active, playlistOrder = :position WHERE id = :id")
-    suspend fun setOrder(id: String, active: Boolean, position: Long)
+    @Update(entity = WallpaperEntity::class)
+    suspend fun setOrder(batch: List<OrderPatch>): Int
 
     @Query("UPDATE wallpapers SET inPlaylist = 0, playlistOrder = 0, playlistBaseOrder = 0 WHERE inPlaylist = 1")
     suspend fun clearMembership()

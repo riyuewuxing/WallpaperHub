@@ -264,7 +264,7 @@ class MediaHygieneViewModel(app: Application) : AndroidViewModel(app) {
         val selectable = ready.groups.flatMapTo(linkedSetOf()) { group ->
             group.suggestedIds.filter { it != group.keeperId && it !in group.protectedIds }
         }
-        _visualState.value = ready.copy(selectedIds = selectable)
+        _visualState.value = ready.copy(selectedIds = retainValidSelection(ready.groups, selectable))
     }
 
     fun clearVisualSelection() {
@@ -394,16 +394,16 @@ class MediaHygieneViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun buildVisualReviewGroups(
+    private suspend fun buildVisualReviewGroups(
         rawGroups: List<VisualDuplicateScanner.Group>,
         wallpapers: List<WallpaperEntity>,
         analysisRows: List<MediaAnalysisEntity>,
         appliedUri: String?,
         desiredUri: String?,
-    ): List<DuplicateReviewGroup> {
+    ): List<DuplicateReviewGroup> = withContext(Dispatchers.Default) {
         val byId = wallpapers.associateBy { it.id }
         val analysisById = analysisRows.associateBy { it.wallpaperId }
-        return rawGroups.mapNotNull { visualGroup ->
+        rawGroups.mapNotNull { visualGroup ->
             val members = visualGroup.wallpaperIds.mapNotNull(byId::get)
             if (members.size < 2) return@mapNotNull null
             if (reviewDecisions.isGroupDismissed(MediaReviewDecisionStore.PairKind.VISUAL, members)) return@mapNotNull null

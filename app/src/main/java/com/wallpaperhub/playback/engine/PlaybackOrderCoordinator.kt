@@ -3,6 +3,7 @@ package com.wallpaperhub.playback.engine
 import android.content.Context
 import androidx.room.withTransaction
 import com.wallpaperhub.data.db.AppDatabase
+import com.wallpaperhub.data.db.OrderPatch
 import com.wallpaperhub.data.db.WallpaperEntity
 import com.wallpaperhub.data.repo.PlaybackRepository
 import com.wallpaperhub.data.repo.PlaybackRuntimePolicy
@@ -107,10 +108,11 @@ object PlaybackOrderCoordinator {
         val byUri = rows.associateBy { it.uri }
         val projection = plan.slots.distinct()
         check(projection.size == byUri.size)
-        projection.forEachIndexed { i, uri ->
+        val updates = projection.mapIndexedNotNull { i, uri ->
             val row = byUri.getValue(uri)
-            if (!row.inPlaylist || row.playlistOrder != i + 1L) dao.setOrder(row.id, true, i + 1L)
+            if (!row.inPlaylist || row.playlistOrder != i + 1L) OrderPatch(row.id, true, i + 1L) else null
         }
+        if (updates.isNotEmpty()) check(dao.setOrder(updates) == updates.size)
         val revision = repo.syncPlaylist(plan.slots, plan.current, plan.cursor)
         WallpaperDebugLog.i(
             "playback_order", "plan_committed", "mode" to rules.playbackMode,
@@ -205,7 +207,8 @@ object PlaybackOrderCoordinator {
             else -> rows.first().uri
         }
         val plan = updateFuture(rows, settings, previous, fallback)
-        old.filter { it.uri in removed }.forEach { dao.setOrder(it.id, false, 0) }
+        val patches = old.filter { it.uri in removed }.map { OrderPatch(it.id, false, 0) }
+        check(dao.setOrder(patches) == patches.size)
         return publish(rows, plan, changed = previous in removed)
     }
 
