@@ -18,6 +18,8 @@ object PlaybackPlanRuntimeCoordinator {
         if (!started.compareAndSet(false, true)) return
         val app = context.applicationContext
         scope.launch {
+            // Initialize import reconciliation on IO only after the UI or a live engine starts.
+            com.wallpaperhub.data.repo.WallpaperRepository.getInstance(app)
             PlaybackRepository.getInstance(app).observeSession()
                 .map { s ->
                     s.appliedUri?.takeIf { s.phase == PlaybackPhase.APPLIED && it == s.desiredUri }

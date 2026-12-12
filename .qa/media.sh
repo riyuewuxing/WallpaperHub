@@ -44,12 +44,19 @@ adb exec-out screencap -p > out/empty.png
 adb shell am force-stop com.wallpaperhub
 adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT com.wallpaperhub/.wallpaper.VideoWallpaperService
 for t in {1..45}; do
-  if adb logcat -d -s WPH_TRACE | grep 'surface_missing_target_uri' >/dev/null; then echo "observed new engine after $t polls"; break; fi
+  if adb logcat -d -s WPH_TRACE | grep 'neutral_frame_drawn' >/dev/null; then echo "observed new engine after $t polls"; break; fi
   sleep 1
 done
 sleep 4
 adb exec-out screencap -p > out/new-user-system-preview.png
 adb logcat -d -s WPH_TRACE >out/neutral.txt
+adb logcat -d -s WallpaperService VideoWallpaperService ActivityTaskManager ActivityManager AndroidRuntime | grep -E 'com.wallpaperhub|wallpaper|ANR|FATAL' | tail -65 > out/window.txt || true
+adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' >>out/window.txt || true
+grep -q 'neutral_frame_drawn' out/neutral.txt || echo 'neutral frame event missing' >>out/fail.txt
+if grep -q 'neutral_frame_drawn' out/neutral.txt;then
+  sed -n '/event=application_create_start/h; /event=application_create_start/!H; $ { x; p; }' out/neutral.txt >out/cold-engine.txt
+  if grep -qE 'event=playlist_sync_committed|event=plan_committed' out/cold-engine.txt; then echo 'preview rewrote plan' >>out/fail.txt; fi
+fi
 adb shell input keyevent BACK
 adb shell am force-stop com.wallpaperhub
 grep -q 'surface_missing_target_uri' out/neutral.txt || echo "new installation preview missing" >>out/fail.txt

@@ -69,7 +69,7 @@ import kotlin.random.Random
  *   2. 支持视频、静态图片、Shader 以及 3D 视差壁纸；
  *   3. 注册旋转矢量传感器以实现 3D 景深移动（仅在可见时注册）；
  *   4. 支持 Android Monet 引擎动态提取壁纸主色调反馈给系统；
- *   5. 监听省电模式广播，自动挂起高性能解码与高帧率刷新以节省电量。
+ *   5. 综合授权、可见性和温控裁决动态播放，系统省电下默认挂起。
  */
 class VideoWallpaperService : WallpaperService() {
 
@@ -139,7 +139,7 @@ class VideoWallpaperService : WallpaperService() {
             }
         }
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        private val playbackRepository = PlaybackRepository.getInstance(this@VideoWallpaperService)
+        private val playbackRepository by lazy { PlaybackRepository.getInstance(this@VideoWallpaperService) }
         // Render callbacks are ordered; never let an IO dispatcher deliver a late REQUESTED
         // after its own confirmed frame. Database revision checks fence plan replacements.
         private val positionWrites = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -634,6 +634,7 @@ class VideoWallpaperService : WallpaperService() {
                 return
             }
 
+            com.wallpaperhub.playback.engine.PlaybackPlanRuntimeCoordinator.start(applicationContext)
             scope.launch {
                 val restoredSession = playbackRepository.getSession()
                 WallpaperDebugLog.i(
@@ -1021,6 +1022,8 @@ class VideoWallpaperService : WallpaperService() {
                     r.transitionTo(GLVideoRenderer.StaticRenderSource(bitmap))
                 }
                 r.draw()
+                WallpaperDebugLog.i("engine", "neutral_frame_drawn", "preview" to isPreview, "failed" to failed,
+                    "elapsedMs" to SystemClock.elapsedRealtime() - engineCreatedAtMs)
             } finally { bitmap.recycle() }
         }
 

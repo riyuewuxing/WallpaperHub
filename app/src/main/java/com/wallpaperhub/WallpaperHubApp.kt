@@ -11,7 +11,6 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.wallpaperhub.data.repo.PlaybackRepository
 import com.wallpaperhub.data.repo.WallpaperRepository
-import com.wallpaperhub.playback.engine.PlaybackPlanRuntimeCoordinator
 import com.wallpaperhub.playback.telemetry.WallpaperDebugLog
 
 /** Global application state and shared media/image infrastructure. */
@@ -31,9 +30,8 @@ class WallpaperHubApp : Application(), ImageLoaderFactory {
         val startedAt = SystemClock.elapsedRealtime()
         WallpaperDebugLog.startMainThreadWatchdog()
         WallpaperDebugLog.i("process", "application_create_start")
-        repository
-        playbackRepository
-        PlaybackPlanRuntimeCoordinator.start(this)
+        // The system picker can cold-start this process without ever opening the UI or
+        // applying a wallpaper. Do not initialize Room or start queue writes for that preview.
         WallpaperDebugLog.i(
             "process",
             "application_create_complete",

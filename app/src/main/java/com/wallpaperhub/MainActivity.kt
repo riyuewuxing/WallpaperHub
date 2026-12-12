@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
         createdAtMs = SystemClock.elapsedRealtime()
         WallpaperDebugLog.i("app_ui", "activity_create_start", "activity" to debugId, "restored" to (savedInstanceState != null))
         super.onCreate(savedInstanceState)
+        com.wallpaperhub.playback.engine.PlaybackPlanRuntimeCoordinator.start(applicationContext)
         enableEdgeToEdge()
         setContent {
             val themeVm: ThemeViewModel = viewModel()
