@@ -69,10 +69,12 @@ class MixJourney {
             fn(activity)
         }
     }
-    private fun read(): List<Node> {
+    private fun read(refresh: Boolean = false): List<Node> {
         val result = mutableListOf<Node>()
         fun visit(n: Node?, depth: Int) {
             if (n==null || depth>50) return
+            // The API 36 accessibility cache retained "40" after the screenshot showed "3".
+            if (refresh && !n.refresh()) return
             if (n.isVisibleToUser) result.add(n)
             for (i in 0 until n.childCount) visit(n.getChild(i),depth+1)
         }
@@ -83,7 +85,7 @@ class MixJourney {
     private fun screen(key: String, delay: Long=2100L) {
         Thread.sleep(delay)
         val image = checkNotNull(ui.takeScreenshot())
-        val controls = read()
+        val controls = read(true)
         if (key == "42-small" || key == "43-scroll") {
             check(image.width == 1280 && image.height == 720)
             val rail = controls.filter { name(it) in setOf("增加","收藏优先（加权洗牌）","省电模式下继续播放动态壁纸") }
@@ -104,7 +106,7 @@ class MixJourney {
     }
     private fun click(label: String, optional: Boolean=false): Boolean {
         repeat(if (optional) 2 else 7) {
-            val match = ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)?.lastOrNull { name(it)==label } ?: read().lastOrNull { name(it)==label }
+            val match = ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)?.lastOrNull { name(it)==label } ?: read(true).lastOrNull { name(it)==label }
             var p = match
             while (p!=null && !p.isClickable) p = p.parent
             if (p!=null && p.isEnabled && p.performAction(Node.ACTION_CLICK)) {
@@ -157,6 +159,15 @@ class MixJourney {
         check(edit.performAction(Node.ACTION_SET_TEXT, args))
         Thread.sleep(1300)
     }
+    private fun awaitLabel(label: String) {
+        repeat(8) {
+            if (read(true).any { name(it)==label }) return
+            Thread.sleep(480)
+        }
+        note("waiting for "+label+": "+read(true).map(::name).joinToString("|"))
+        screen("wait-failed-"+SystemClock.elapsedRealtime())
+        error("not shown: "+label)
+    }
     private fun need(label: String) {
         if (!click(label)) {
             screen("missing-"+errors.size)
@@ -183,7 +194,8 @@ class MixJourney {
             screen("03-private-import");leaveSheet()
             need("筛选");screen("04-groups");need("Evening")
             screen("05-preview")
-            if (!read().any { name(it)=="查看 3 项" }) scroll()
+            if (!read(true).any { name(it)=="查看 3 项" }) scroll()
+            awaitLabel("查看 3 项")
             need("查看 3 项")
             screen("06-three")
             if (!read().any { name(it)=="存为片单" }) scroll()
@@ -230,24 +242,61 @@ class MixJourney {
             screen("18-slots")
             need("查找位置");screen("19-search")
             need("仅收藏")
-            check(read().any { name(it)=="共 6 个位置" })
+            awaitLabel("共 6 个位置")
             need("仅视频")
-            check(read().any { name(it)=="共 3 个位置" })
+            awaitLabel("共 3 个位置")
             screen("20-filter")
             need("仅收藏");need("仅视频")
             enter("Evening")
-            check(read().any { name(it)=="共 3 个位置" })
+            awaitLabel("共 3 个位置")
             need("清除")
             enter("#11")
             screen("21-single")
-            check(read().any { name(it)=="共 1 个位置" })
-            need(name(read().first { name(it).startsWith("第 11 个位置") }))
+            awaitLabel("共 1 个位置")
+            need(name(read(true).first { name(it).startsWith("第 11 个位置") }))
             repeat(3) { if (read().none { name(it)=="11 / 12" }) scroll() }
             screen("22-position")
-            check(read().any { name(it)=="11 / 12" })
+            awaitLabel("11 / 12")
         }
         check(runBlocking { plans.getPlaylistState() } == before)
         note("browse: filters, group, exact slot, position 11, playback unchanged")
+        finish()
+    }
+
+    @Test fun copyAvailability() {
+        guard()
+        val dir = File(app.getExternalFilesDir(null),"wallpapers")
+        val f = File(dir,"restored-only-for-avd.png")
+        check(!f.exists())
+        val source = runBlocking { dao.findById("fixture-3")!! }
+        val entry = source.copy(id="fixture-check-only",uri=android.net.Uri.fromFile(f).toString(),
+            name="Missing AVD sample",isFavorite=true,inPlaylist=false,playlistOrder=0L)
+        val p = runBlocking { plans.getPlaylistState()!! }
+        check(runBlocking { dao.insert(entry) } != -1L)
+        try {
+            withRoot {
+                need("设置")
+                repeat(4) { if (read(true).none { name(it)=="存储与缓存" }) scroll() }
+                need("存储与缓存");screen("23-storage")
+                need("检查副本可读性")
+                awaitLabel("可读 40 · 待核对 1")
+                awaitLabel("未找到文件 · 收藏")
+                screen("24-unavailable")
+                check(runBlocking { dao.findById(entry.id) } == entry)
+                File(android.net.Uri.parse(source.uri).path!!).copyTo(f)
+                need("重新检查")
+                awaitLabel("可读 41 · 待核对 0")
+                screen("25-returned")
+                need("完成")
+            }
+            check(runBlocking { dao.findById(entry.id) } == entry)
+            check(runBlocking { plans.getPlaylistState() } == p)
+            note("copy check: retained missing heart; read-only recheck after synthetic return; playlist unchanged")
+        } finally {
+            runBlocking { dao.deleteById(entry.id) }
+            if (f.isFile) check(f.delete())
+        }
+        guard()
         finish()
     }
 

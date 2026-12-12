@@ -40,7 +40,7 @@ install_pair .
 adb shell getprop ro.hardware | tee -a out/platform.txt
 adb shell am instrument -w -e class com.wallpaperhub.PublicFixture com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee out/fixture.log
 grep -q 'OK (1 test)' out/fixture.log
-for m in libraryToMix browseOnly crashRecoveryAndCoverage rollbackOnWriteFailure seekAndLargeMix; do
+for m in libraryToMix browseOnly copyAvailability crashRecoveryAndCoverage rollbackOnWriteFailure seekAndLargeMix; do
   timeout 350s adb shell am instrument -w -e synthetic yes -e class "com.wallpaperhub.MixJourney#$m" com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$m.txt" || echo "$m timed out" >>out/fail.txt
   grep -q 'OK (1 test)' "out/$m.txt" || echo "$m failed" >>out/fail.txt
   adb shell am force-stop com.wallpaperhub
@@ -65,6 +65,6 @@ if shots:
     sheet.save("out/sheet.jpg",quality=95)
 PY
 test ! -s out/fail.txt
-test "$(find out -name '*.png' -size +1k | wc -l)" -ge 22
+test "$(find out -name '*.png' -size +1k | wc -l)" -ge 25
 test "$(grep -c '^snapshot:' out/controls.txt)" -eq 8
 if grep -E 'Process: com.wallpaperhub|>>> com.wallpaperhub' out/crash.log;then exit 72;fi
