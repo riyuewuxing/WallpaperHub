@@ -38,6 +38,7 @@ data class DuplicateReviewGroup(
     val totalBytes: Long,
     val kind: DuplicateKind = DuplicateKind.EXACT,
     val similarity: Double? = null,
+    val visualMembers: List<DuplicateMember> = emptyList(),
 )
 
 data class QualityReviewItem(
@@ -433,7 +434,10 @@ class MediaHygieneViewModel(app: Application) : AndroidViewModel(app) {
                 fingerprint = visualGroup.fingerprint,
                 members = members,
                 keeperId = keeperId,
-                suggestedIds = decision?.suggestedDeleteIds.orEmpty(),
+                suggestedIds = if (visualGroup.kind == DuplicateKind.VISUAL_HIGH) {
+                    DuplicatePolicy.directMatches(policyMembers, policyMembers.first { it.wallpaperId == keeperId })
+                } else emptySet(),
+                visualMembers = if (visualGroup.kind == DuplicateKind.VISUAL_HIGH) policyMembers else emptyList(),
                 protectedIds = protectedIds,
                 liveIds = liveIds,
                 totalBytes = visualGroup.totalBytes,
@@ -488,7 +492,8 @@ class MediaHygieneViewModel(app: Application) : AndroidViewModel(app) {
         val suggested = if (recomputeSuggestions) {
             group.members.asSequence().map { it.id }.filter { it != keeperId && it !in group.protectedIds }.toSet()
         } else {
-            group.suggestedIds - keeperId
+            val keeper = group.visualMembers.firstOrNull { it.wallpaperId == keeperId }
+            if (keeper == null) emptySet() else DuplicatePolicy.directMatches(group.visualMembers, keeper)
         }
         group.copy(keeperId = keeperId, suggestedIds = suggested)
     }

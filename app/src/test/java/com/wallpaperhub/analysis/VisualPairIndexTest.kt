@@ -15,6 +15,17 @@ class VisualPairIndexTest {
         assertTrue(result.possible.isEmpty())
     }
 
+    @Test fun indirectChainDoesNotAuthorizeBulkRemoval() {
+        val a=DuplicateMember("a",visualHashes=listOf(0L))
+        val b=DuplicateMember("b",visualHashes=listOf(7L))
+        val c=DuplicateMember("c",visualHashes=listOf(63L))
+        val chain=listOf(a,b,c)
+        assertEquals(3,VisualPairIndex.group(chain).high.single().indices.size)
+        assertEquals(setOf("b"),DuplicatePolicy.directMatches(chain,a))
+        assertEquals(setOf("a","c"),DuplicatePolicy.directMatches(chain,b))
+        assertEquals(emptySet<String>(),DuplicatePolicy.directMatches(listOf(a,b.copy(isCurrent=true),c),a))
+    }
+
     @Test fun agreesWithExhaustiveBandAndPairOracle() {
         for (seed in 0..29) {
             val r = Random(seed)

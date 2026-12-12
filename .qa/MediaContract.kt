@@ -97,6 +97,15 @@ class MediaContract {
         val count=10_000
         val samples=List(count) { i -> WallpaperEntity("many-$i","content://example.invalid/item/"+i+".jpg",
             WallpaperType.STATIC,"sample-$i.jpg",i.toLong(),isFavorite=i%2==0) }
+        val marks=MediaReviewDecisionStore(app)
+        val visual=MediaReviewDecisionStore.PairKind.VISUAL
+        marks.dismissGroup(visual,samples)
+        val fresh=MediaReviewDecisionStore(app)
+        check(fresh.isGroupDismissed(visual,samples))
+        check(fresh.isGroupDismissed(visual,samples.takeLast(2)))
+        check(!fresh.isGroupDismissed(MediaReviewDecisionStore.PairKind.EXACT,samples))
+        check(!fresh.isGroupDismissed(visual,samples+dao.findById("fixture-1")!!))
+        Log.i("WPH_EXTRA","review clique: 10000 same, subset, kind and new entrant checked")
         val a=SystemClock.elapsedRealtime()
         dao.insertAll(samples)
         coord.clearMembers(app)

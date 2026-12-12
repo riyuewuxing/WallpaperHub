@@ -53,7 +53,7 @@ internal fun MediaVisualDuplicateGroupCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            group.members.chunked(2).forEach { pair ->
+            visibleReviewMembers(group).chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
                     pair.forEach { entity ->
                         VisualMember(

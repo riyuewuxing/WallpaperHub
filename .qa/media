@@ -1,1 +1,1 @@
-retest storage provider + persisted revisions coverage
+verify durable group membership, no transitive dismissal

@@ -18,6 +18,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,7 +56,7 @@ internal fun MediaHygieneDuplicateGroupCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            group.members.chunked(2).forEach { pair ->
+            visibleReviewMembers(group).chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
                     pair.forEach { entity ->
                         MemberCard(
@@ -186,4 +189,22 @@ internal fun MediaHygieneBottomActions(
             }
         }
     }
+}
+
+/** Keep every reviewable item available, without laying out thousands of thumbnails at once. */
+@Composable
+internal fun visibleReviewMembers(group: DuplicateReviewGroup): List<WallpaperEntity> {
+    val perPage = 12
+    val count = group.members.size
+    if (count <= perPage) return group.members
+    var page by remember(group.fingerprint, count) { mutableIntStateOf(0) }
+    val start = page * perPage
+    val end = minOf(count, start + perPage)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically) {
+        TextButton(enabled = page > 0, onClick = { if (page > 0) page-- }) { Text("上一页") }
+        Text("${start + 1}–$end / $count", style = MaterialTheme.typography.labelMedium)
+        TextButton(enabled = end < count, onClick = { if ((page + 1) * perPage < count) page++ }) { Text("下一页") }
+    }
+    return group.members.subList(start, end)
 }

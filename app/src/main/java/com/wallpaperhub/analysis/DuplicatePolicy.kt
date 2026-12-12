@@ -51,6 +51,12 @@ object DuplicatePolicy {
         }
     }
 
+    // Connected components are useful for review, but similarity is not transitive.
+    fun directMatches(members: List<DuplicateMember>, keeper: DuplicateMember): Set<String> =
+        members.asSequence().filter { it.wallpaperId != keeper.wallpaperId && !it.isHardProtected }
+            .filter { classify(keeper, it) in listOf(DuplicateKind.EXACT, DuplicateKind.VISUAL_HIGH) }
+            .map { it.wallpaperId }.toSet()
+
     fun recommendForGroup(members: List<DuplicateMember>, kind: DuplicateKind): DuplicateGroupDecision? {
         if (members.size < 2 || kind == DuplicateKind.NONE || kind == DuplicateKind.VISUAL_POSSIBLE) return null
         val keeper = members.maxByOrNull(::preservationRank) ?: return null
