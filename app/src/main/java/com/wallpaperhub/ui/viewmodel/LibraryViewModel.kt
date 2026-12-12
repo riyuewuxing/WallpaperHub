@@ -81,11 +81,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
 
     val wallpapers: StateFlow<List<WallpaperEntity>> = allWallpapers
 
-    val playlistQueue: StateFlow<List<WallpaperEntity>> = repo.observePlaylist().stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5_000),
-        emptyList(),
-    )
+    internal val playlistQueue = repo.observePlaylist()
+        .map { com.wallpaperhub.ui.flow.QueueIndex(it) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000),
+            com.wallpaperhub.ui.flow.QueueIndex(emptyList()))
 
     val playbackSession: StateFlow<PlaybackSession> = playbackRepo.observeSession().stateIn(
         viewModelScope,

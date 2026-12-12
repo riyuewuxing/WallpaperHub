@@ -44,14 +44,11 @@ internal object CarouselRailPolicy {
         phase: PlaybackPhase,
     ): String? {
         fun present(uri: String?) = uri?.takeIf { it in queueUris }
-        val applied = present(appliedUri)
-        val desired = present(desiredUri)
-        return if (phase == PlaybackPhase.APPLIED) {
-            applied ?: desired ?: queueUris.firstOrNull()
-        } else {
-            desired ?: applied ?: queueUris.firstOrNull()
-        }
+        return focusKnown(queueUris.firstOrNull(), present(appliedUri), present(desiredUri), phase)
     }
+
+    fun focusKnown(first: String?, applied: String?, desired: String?, phase: PlaybackPhase): String? =
+        if (phase == PlaybackPhase.APPLIED) applied ?: desired ?: first else desired ?: applied ?: first
 
     fun <T> move(items: List<T>, fromIndex: Int, delta: Int): List<T> {
         val targetIndex = fromIndex + delta

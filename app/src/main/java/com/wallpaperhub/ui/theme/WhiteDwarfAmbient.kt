@@ -22,12 +22,13 @@ import kotlin.math.sin
 internal fun WhiteDwarfAmbientCanvas(
     particleStrength: Float,
     targetFps: Int,
+    onPressure: (Boolean) -> Unit,
     detailScale: Float,
     modifier: Modifier = Modifier,
 ) {
     val visuals = LocalWallpaperVisuals.current
     val active = rememberLifecycleActive()
-    val seconds by rememberSceneClock("white-dwarf", active && particleStrength > 0f, targetFps)
+    val seconds by rememberSceneClock("white-dwarf", active && particleStrength > 0f, targetFps, onPressure)
 
     Canvas(modifier) {
         val detail = detailScale.coerceIn(0.25f, 1f)

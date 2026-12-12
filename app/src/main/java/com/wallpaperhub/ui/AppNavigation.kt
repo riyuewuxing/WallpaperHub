@@ -77,6 +77,7 @@ fun AppNavigation(profile: ThemeProfile, themeVm: ThemeViewModel) {
     val visuals = LocalWallpaperVisuals.current
     var sceneBusy by remember { mutableStateOf(false) }
     var navigationBusy by remember { mutableStateOf(false) }
+    var navigationEpoch by remember { mutableStateOf(0L) }
     val destinations = listOf(
         DockDestination(Routes.LIBRARY, "图库", Icons.Default.PhotoLibrary),
         DockDestination(Routes.FLOW, "轮播", Icons.Default.PlayCircle),
@@ -93,10 +94,11 @@ fun AppNavigation(profile: ThemeProfile, themeVm: ThemeViewModel) {
     }
 
     fun markNavigationBusy() {
+        navigationEpoch++
         navigationBusy = true
     }
 
-    LaunchedEffect(currentRoute) {
+    LaunchedEffect(currentRoute, navigationEpoch) {
         sceneBusy = false
         navigationBusy = true
         WallpaperDebugLog.i("app_ui", "route_active", "route" to (currentRoute ?: "none"))

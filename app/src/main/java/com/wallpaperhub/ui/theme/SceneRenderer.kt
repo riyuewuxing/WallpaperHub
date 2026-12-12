@@ -45,6 +45,7 @@ internal fun WallpaperSceneCanvas(
     particleStrength: Float,
     contourStrength: Float,
     targetFps: Int,
+    onPressure: (Boolean) -> Unit,
     detailScale: Float,
     modifier: Modifier = Modifier,
 ) {
@@ -52,7 +53,7 @@ internal fun WallpaperSceneCanvas(
     val context = LocalContext.current
     val lifecycleActive = rememberLifecycleActive()
     val motionEnabled = profile.backgroundMotionLevel > 0 && profile.performanceMode > 0 && lifecycleActive
-    val seconds by rememberSceneClock(profile.sceneId, motionEnabled, targetFps)
+    val seconds by rememberSceneClock(profile.sceneId, motionEnabled, targetFps, onPressure)
 
     val parallaxState = rememberSceneParallax(
         context = context,
@@ -87,14 +88,19 @@ internal fun WallpaperSceneCanvas(
 }
 
 @Composable
-internal fun rememberSceneClock(key: String, active: Boolean, targetFps: Int): androidx.compose.runtime.State<Float> {
+internal fun rememberSceneClock(key: String, active: Boolean, targetFps: Int,
+    onPressure: (Boolean) -> Unit): androidx.compose.runtime.State<Float> {
     val elapsed = remember(key) { mutableFloatStateOf(0f) }
+    val pacing = remember { ScenePacing() }
     // A scroll, navigation or FPS-budget change must not rewind the entire scene to t=0.
     LaunchedEffect(key, active, targetFps) {
-        if (!active) return@LaunchedEffect
+        if (!active || targetFps <= 0) return@LaunchedEffect
         val budget = 1_000_000_000L / targetFps.coerceIn(15, 60)
         var previous = 0L
+        var sampled = 0L
         while (true) withFrameNanos { now ->
+            if (sampled != 0L) onPressure(pacing.observe(now - sampled))
+            sampled = now
             if (previous == 0L) previous = now
             val delta = now - previous
             if (delta >= budget - 200_000L) {

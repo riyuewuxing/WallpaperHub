@@ -141,7 +141,7 @@ fun ThemeStudioScreen(
         }
 
         item {
-            StudioPanel("交互与性能", "交互特效只作用于 UI/Scene，不对图片和视频做 Tint。") {
+            StudioPanel("交互与性能", "节能时场景静止；平衡模式遇到持续掉帧会减轻动效，流畅后恢复。滑动时优先响应手势，不影响桌面视频。") {
                 LevelSelector("点击特效", profile.interactionEffectLevel, ThemeLevels.interaction, vm::updateInteractionEffects)
                 LevelSelector("触觉反馈", profile.hapticLevel, ThemeLevels.haptics, vm::updateHaptics)
                 LevelSelector("性能模式", profile.performanceMode, ThemeLevels.performance, vm::updatePerformanceMode)
@@ -188,7 +188,7 @@ fun ThemeStudioScreen(
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("场景安全规则", style = MaterialTheme.typography.titleMedium, color = visuals.textPrimary)
                     Text(
-                        "基地美术和动态 Scene 永远位于媒体之后；小姐姐图片与视频保持原色。高亮天体避开主要 UI 安全区，文字只用局部 Scrim/Glass 保护。",
+                        "场景只作背景。照片和视频保持原色，标题和控件下方会局部增加对比度。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = visuals.textSecondary,
                     )

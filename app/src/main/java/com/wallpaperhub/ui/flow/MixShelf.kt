@@ -47,8 +47,9 @@ internal fun SaveMixDialog(
     val scope = rememberCoroutineScope()
     // Freeze exactly the selection shown when the user opened the dialog.
     val captured = remember { selection }
-    val total by produceState<Int?>(null, captured) {
-        value = withContext(Dispatchers.Default) { captured.mapTo(HashSet()) { it.id }.size }
+    var total by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(captured) {
+        total = withContext(Dispatchers.Default) { captured.mapTo(HashSet()) { it.id }.size }
     }
     var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }

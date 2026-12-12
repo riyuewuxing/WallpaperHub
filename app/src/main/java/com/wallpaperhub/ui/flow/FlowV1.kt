@@ -77,29 +77,18 @@ fun FlowV1(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val queue by vm.playlistQueue.collectAsStateWithLifecycle()
+    val index by vm.playlistQueue.collectAsStateWithLifecycle()
+    val queue = index.slots
     val settings by vm.playlistSettings.collectAsStateWithLifecycle()
     val session by vm.playbackSession.collectAsStateWithLifecycle()
     val transitionType by vm.transitionType.collectAsStateWithLifecycle()
     var mixesOpen by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
 
-    val current = remember(queue, session.appliedUri, session.currentIndex) {
-        queue.getOrNull(session.currentIndex)?.takeIf { it.uri == session.appliedUri }
-            ?: queue.firstOrNull { it.uri == session.appliedUri }
-
-    }
-    val next = remember(queue, session.nextPreviewUri) {
-        session.nextPreviewUri?.let { uri -> queue.firstOrNull { it.uri == uri } }
-    }
-
-    val observedAppliedIndex = remember(queue, session.appliedUri, session.currentIndex) {
-        session.currentIndex.takeIf { queue.getOrNull(it)?.uri == session.appliedUri }
-            ?: queue.indexOfFirst { it.uri == session.appliedUri }
-    }
-    val observedDesiredIndex = remember(queue, session.desiredUri) {
-        queue.indexOfFirst { it.uri == session.desiredUri }
-    }
+    val current = index.item(session.appliedUri, session.currentIndex)
+    val next = index.item(session.nextPreviewUri)
+    val observedAppliedIndex = index.locate(session.appliedUri, session.currentIndex)
+    val observedDesiredIndex = index.locate(session.desiredUri, session.currentIndex)
     val observedFirstUri = queue.firstOrNull()?.uri
     val observedStoredUri = queue.getOrNull(session.currentIndex)?.uri
     LaunchedEffect(
@@ -208,11 +197,11 @@ fun FlowV1(
             }
 
             item {
-                SectionHeader("播放队列", "${queue.size} 项 · 浏览不会切换桌面")
+                SectionHeader("播放队列", "${index.distinct} 张壁纸 · ${index.size} 个位置")
             }
             item {
                 CarouselRail(
-                    queue = queue,
+                    index = index,
                     appliedUri = session.appliedUri,
                     desiredUri = session.desiredUri,
                     phase = session.phase,

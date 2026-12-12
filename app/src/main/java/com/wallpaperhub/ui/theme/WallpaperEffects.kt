@@ -87,6 +87,8 @@ fun WallpaperBackdrop(
     val bursts = remember { mutableStateListOf<TapBurst>() }
     var nowNanos by remember { mutableLongStateOf(SystemClock.elapsedRealtimeNanos()) }
     var gestureBusy by remember { mutableStateOf(false) }
+    var constrained by remember { mutableStateOf(false) }
+    val recordPressure: (Boolean) -> Unit = remember { { value -> constrained = value } }
     var gestureReleaseEpoch by remember { mutableLongStateOf(0L) }
 
     val animatorScale = remember(context) {
@@ -94,6 +96,8 @@ fun WallpaperBackdrop(
     }
     val systemMotionEnabled = animatorScale > 0f
     val renderBusy = busy || gestureBusy
+    val budget = SceneBudget.resolve(systemMotionEnabled,
+        scene.targetFps, profile.performanceMode, renderBusy, constrained)
     val effectiveMotion = if (!systemMotionEnabled) 0 else when (profile.performanceMode) {
         0 -> profile.backgroundMotionLevel.coerceAtMost(1)
         else -> profile.backgroundMotionLevel
@@ -126,6 +130,11 @@ fun WallpaperBackdrop(
         gestureBusy = false
     }
 
+    // A cancelled gesture (navigation, lifecycle change or a new pointerInput key) has no UP.
+    LaunchedEffect(busy, interactionEnabled, effectiveInteraction, profile.hapticLevel) {
+        gestureBusy = false
+    }
+
     val tapSlopPx = with(density) { 18.dp.toPx() }
     val tapObserver = if (!interactionEnabled || busy) Modifier else Modifier.pointerInput(effectiveInteraction, profile.hapticLevel) {
         val downPositions = mutableMapOf<Long, Offset>()
@@ -150,7 +159,7 @@ fun WallpaperBackdrop(
                                 // Lazy lists consume their scroll delta before the Final pass. Keep
                                 // observing that consumed movement so real gallery scrolling still
                                 // throttles the Scene, while the consumed flag only suppresses TapBurst.
-                                dragged += id
+                                if (dragged.add(id)) gestureReleaseEpoch = 0L
                                 gestureBusy = true
                             }
                         }
@@ -182,10 +191,10 @@ fun WallpaperBackdrop(
     val sceneProfile = profile.copy(
         backgroundMotionLevel = effectiveMotion,
         ambientParticleLevel = effectiveAmbient,
-        parallaxLevel = if (systemMotionEnabled && !renderBusy) profile.parallaxLevel else 0,
+        parallaxLevel = if (budget.allowSensors) profile.parallaxLevel else 0,
         eventLevel = if (systemMotionEnabled && !renderBusy) profile.eventLevel else 0,
     )
-    val targetFps = if (renderBusy) minOf(scene.targetFps, 30) else scene.targetFps
+    val targetFps = if (effectiveMotion == 0) 0 else budget.fps
     val detailScale = scene.detailScale * if (renderBusy) 0.54f else 1f
     val proceduralOverlayAlpha = ((0.22f + worldStrength * 0.20f) * if (renderBusy) 0.72f else 1f)
         .coerceIn(0.24f, 0.42f)
@@ -213,10 +222,11 @@ fun WallpaperBackdrop(
             WhiteDwarfAmbientCanvas(
                 particleStrength = effectiveParticleStrength,
                 targetFps = targetFps,
+                onPressure = recordPressure,
                 detailScale = detailScale,
                 modifier = Modifier
                     .fillMaxSize()
-                    .sceneLayer(renderBusy, proceduralOverlayAlpha),
+                    .sceneLayer(budget.reduceLayer, proceduralOverlayAlpha),
             )
         } else {
             // Existing procedural engine becomes a translucent dynamic overlay: particles, corona,
@@ -227,10 +237,11 @@ fun WallpaperBackdrop(
                 particleStrength = effectiveParticleStrength,
                 contourStrength = contourStrength * if (renderBusy) 0.60f else 1f,
                 targetFps = targetFps,
+                onPressure = recordPressure,
                 detailScale = detailScale,
                 modifier = Modifier
                     .fillMaxSize()
-                    .sceneLayer(renderBusy, proceduralOverlayAlpha),
+                    .sceneLayer(budget.reduceLayer, proceduralOverlayAlpha),
             )
         }
 

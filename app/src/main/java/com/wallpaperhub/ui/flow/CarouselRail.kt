@@ -31,6 +31,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +63,7 @@ import kotlin.math.absoluteValue
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CarouselRail(
-    queue: List<WallpaperEntity>,
+    index: QueueIndex,
     appliedUri: String?,
     desiredUri: String?,
     phase: PlaybackPhase,
@@ -70,26 +74,18 @@ internal fun CarouselRail(
     onOpen: (WallpaperEntity) -> Unit,
     queueRevision: Long = 0L,
 ) {
+    val queue = index.slots
     if (queue.isEmpty()) return
     val context = LocalContext.current
     val accent = MaterialTheme.colorScheme.primary
-    val queueUris = remember(queue, queueRevision) { queue.map { it.uri } }
-    val focusedUri = CarouselRailPolicy.focusUri(queueUris, appliedUri, desiredUri, phase)
-
-    val focusIsCoherent = remember(queueUris, focusedUri, storedIndex) {
-        when {
-            focusedUri == null -> true
-            storedIndex !in queueUris.indices -> false
-            else -> queueUris[storedIndex] == focusedUri
-        }
-    }
-    val resolvedFocusedIndex = remember(queueUris, focusedUri, storedIndex, focusIsCoherent) {
-        when {
-            focusIsCoherent && storedIndex in queueUris.indices -> storedIndex
-            focusedUri == null -> storedIndex.takeIf { it in queueUris.indices } ?: 0
-            else -> focusedUri.let { queueUris.indexOf(it) }.takeIf { it >= 0 } ?: 0
-        }
-    }
+    val focusedUri = CarouselRailPolicy.focusKnown(
+        queue.first().uri,
+        appliedUri?.takeIf { index.locate(it) >= 0 },
+        desiredUri?.takeIf { index.locate(it) >= 0 }, phase,
+    )
+    val focusIsCoherent = focusedUri == null || queue.getOrNull(storedIndex)?.uri == focusedUri
+    val resolvedFocusedIndex = if (focusedUri == null) storedIndex.takeIf { it in queue.indices } ?: 0
+        else index.locate(focusedUri, storedIndex).coerceAtLeast(0)
     val initialIndex = if (focusIsCoherent) resolvedFocusedIndex else 0
     val pagerState = rememberPagerState(
         initialPage = CarouselRailPolicy.pagerPageForQueueIndex(initialIndex),
@@ -104,7 +100,7 @@ internal fun CarouselRail(
                 "revision" to queueRevision,
                 "focused" to WallpaperDebugLog.uri(focusedUri),
                 "storedIndex" to storedIndex,
-                "storedUri" to WallpaperDebugLog.uri(queueUris.getOrNull(storedIndex)),
+                "storedUri" to WallpaperDebugLog.uri(queue.getOrNull(storedIndex)?.uri),
                 "resolvedOldIndex" to resolvedFocusedIndex,
                 "queueSize" to queue.size,
             )
@@ -132,7 +128,19 @@ internal fun CarouselRail(
         if (settledPage != pagerState.currentPage) pagerState.scrollToPage(settledPage)
     }
 
+    var searching by remember(index) { mutableStateOf(false) }
+    if (searching) {
+        QueueSearch(index, onDismiss = { searching = false }) { slot ->
+            searching = false
+            scope.launch { pagerState.scrollToPage(CarouselRailPolicy.pagerPageForQueueIndex(slot)) }
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("收藏占 ${index.favoriteSlots}/${index.size} 次", modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            androidx.compose.material3.TextButton(onClick = { searching = true }) { Text("查找位置") }
+        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val pageWidth = (maxWidth * 0.52f).coerceIn(174.dp, 214.dp)
             val sidePadding = ((maxWidth - pageWidth) / 2).coerceAtLeast(0.dp)
@@ -153,10 +161,12 @@ internal fun CarouselRail(
                         .crossfade(false)
                         .build()
                 }
-                val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                    .absoluteValue
-                    .coerceIn(0f, 1f)
-                val center = pageOffset < 0.08f
+                val center by remember(page, pagerState) {
+                    derivedStateOf {
+                        ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                            .absoluteValue < 0.08f
+                    }
+                }
                 val isActive = center && queueIndex == resolvedFocusedIndex && entity.uri == appliedUri
 
                 Surface(
@@ -164,6 +174,8 @@ internal fun CarouselRail(
                     modifier = Modifier
                         .fillMaxHeight()
                         .graphicsLayer {
+                            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                                .absoluteValue.coerceIn(0f, 1f)
                             scaleX = 1f - pageOffset * 0.10f
                             scaleY = 1f - pageOffset * 0.10f
                             alpha = 1f - pageOffset * 0.48f
