@@ -10,8 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.wallpaperhub.WallpaperHubApp
 import com.wallpaperhub.data.db.AppDatabase
 import com.wallpaperhub.data.db.WallpaperEntity
-import com.wallpaperhub.data.repo.Round4ImportDeduplicator
-import com.wallpaperhub.playback.engine.PlaybackOrderCoordinator
+import com.wallpaperhub.data.repo.ImportBatch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,9 +26,8 @@ class LibraryGroupingViewModel(app: Application) : AndroidViewModel(app) {
     private val appContext = app.applicationContext
     private val database = AppDatabase.getInstance(app)
     private val dao = database.wallpaperDao()
-    private val analysisDao = database.mediaAnalysisDao()
     private val repository = (app as WallpaperHubApp).repository
-    private val importDeduplicator = Round4ImportDeduplicator(appContext)
+    private val imports = ImportBatch(appContext, repository)
 
     val wallpapers: StateFlow<List<WallpaperEntity>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -68,38 +66,22 @@ class LibraryGroupingViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch {
-            val message = withContext(Dispatchers.IO) { repository.importMutex.withLock {
-                val beforeIds = repository.allSnapshot().mapTo(hashSetOf()) { it.id }
-                importDeduplicator.prepareBaseline(repository, beforeIds)
-                val raw = repository.importFromUrisCopied(uris)
-                val decision = if (raw.total > 0) {
-                    importDeduplicator.inspectNewImports(repository, beforeIds)
-                } else {
-                    Round4ImportDeduplicator.Decision(emptyList())
+            val message = try {
+                val batch = withContext(Dispatchers.IO) {
+                    repository.importMutex.withLock { imports.collect(uris, group) }
                 }
-
-                if (decision.exactDuplicates.isNotEmpty()) {
-                    repository.deleteMany(decision.exactDuplicates)
-                    analysisDao.deleteByWallpaperIds(decision.exactDuplicates.map { it.id })
-                }
-
-                val fresh = repository.allSnapshot().filter { it.id !in beforeIds }
-                if (fresh.isNotEmpty()) {
-                    val grouped = fresh.map { it.copy(groupTag = group) }
-                    database.withTransaction { grouped.map { it.id }.chunked(800).forEach { dao.assignGroup(it, group) } }
-                    PlaybackOrderCoordinator.addMembers(appContext, grouped)
-                }
-
                 buildString {
-                    append("已导入到「").append(group).append("」：新增 ").append(fresh.size).append(" 项")
-                    if (decision.exactDuplicates.isNotEmpty()) {
-                        append("，拦截完全重复 ").append(decision.exactDuplicates.size).append(" 项")
-                    }
-                    if (raw.skipped > 0) {
-                        append("，其他跳过 ").append(raw.skipped).append(" 项")
-                    }
+                    append("导入到「").append(group).append("」：新增 ").append(batch.result.total).append(" 项")
+                    if (batch.duplicates > 0) append("，完全重复 ").append(batch.duplicates).append(" 项")
+                    val other = batch.result.skipped - batch.duplicates
+                    if (other > 0) append("，其他跳过 ").append(other).append(" 项")
+                    if (batch.queued > 0) append("，加入轮播 ").append(batch.queued).append(" 项")
                 }
-            } }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                "未能完成导入，请先检查图库、文件权限和剩余空间。"
+            }
             _importMessage.value = message
         }
     }

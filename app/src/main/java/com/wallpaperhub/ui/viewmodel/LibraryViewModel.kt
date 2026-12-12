@@ -14,7 +14,8 @@ import com.wallpaperhub.data.model.WallpaperType
 import com.wallpaperhub.data.repo.MediaReviewDecisionStore
 import com.wallpaperhub.data.repo.Round4DuplicateImportAudit
 import com.wallpaperhub.data.repo.Round4ImportDeduplicator
-import com.wallpaperhub.data.repo.Round4ImportGroupAssigner
+import com.wallpaperhub.data.repo.ImportBatch
+import com.wallpaperhub.data.repo.ImportBatch.Companion.KEY_ADD_IMPORTS
 import com.wallpaperhub.data.repo.Round4ImportUriCollector
 import com.wallpaperhub.data.repo.WallpaperRepository
 import com.wallpaperhub.playback.engine.PlaybackOrderCoordinator
@@ -46,8 +47,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
     private val repo = (app as WallpaperHubApp).repository
     private val playbackRepo = (app as WallpaperHubApp).playbackRepository
     private val appContext = app.applicationContext
-    private val importDeduplicator = Round4ImportDeduplicator(appContext)
-    private val importGroupAssigner = Round4ImportGroupAssigner(appContext)
+    private val imports = ImportBatch(appContext, repo)
     private val reviewDecisions = MediaReviewDecisionStore(appContext)
 
     enum class Tab { ALL, FAVORITE, PLAYLIST }
@@ -229,51 +229,25 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
     }
 
     fun importMedia(uris: List<Uri>, groupTag: String? = null) {
-        if (uris.isEmpty()) return
-        importGuard {
-            val preflight = importDeduplicator.preflight(repo, uris)
-            if (preflight.acceptedUris.isEmpty()) return@importGuard
-            val before = libraryIdsSnapshot()
-            val raw = repo.importFromUris(preflight.acceptedUris)
-            if (preflight.duplicateCount > 0) importDeduplicator.resolveBatchTargets(repo, preflight, before)
-            val r = raw.copy(skipped = raw.skipped + preflight.duplicateCount)
-            importGroupAssigner.assignFresh(before, groupTag)
-            val autoAdded = autoAddNewImports(before)
-            _events.send(importMessage(r, autoAdded, preflight.duplicateCount, groupTag))
-        }
+        if (uris.isNotEmpty()) importGuard { importCollectedUris(uris, groupTag) }
     }
 
-    fun importMediaCopied(uris: List<Uri>, groupTag: String? = null) {
-        if (uris.isEmpty()) return
-        importGuard {
-            val preflight = importDeduplicator.preflight(repo, uris)
-            if (preflight.acceptedUris.isEmpty()) return@importGuard
-            val before = libraryIdsSnapshot()
-            val raw = repo.importFromUrisCopied(preflight.acceptedUris)
-            if (preflight.duplicateCount > 0) importDeduplicator.resolveBatchTargets(repo, preflight, before)
-            val r = raw.copy(skipped = raw.skipped + preflight.duplicateCount)
-            importGroupAssigner.assignFresh(before, groupTag)
-            val autoAdded = autoAddNewImports(before)
-            _events.send(importMessage(r, autoAdded, preflight.duplicateCount, groupTag))
-        }
-    }
+    fun importMediaCopied(uris: List<Uri>, groupTag: String? = null) = importMedia(uris, groupTag)
 
     /** Explicit one-shot override: bypass preflight because the user already reviewed this exact match. */
     fun importDuplicateAnyway(match: Round4ImportDeduplicator.DuplicateMatch) {
         importGuard {
-            val before = libraryIdsSnapshot()
             val raw = repo.importFromUrisCopied(listOf(match.sourceUri))
             if (raw.total <= 0) {
                 _events.send("仍然导入失败：${match.sourceName}")
                 return@importGuard
             }
-            val fresh = repo.allSnapshot().filter { it.id !in before }
-            val imported = fresh.firstOrNull()
+            val imported = raw.inserted.singleOrNull()
             val existing = match.existingWallpaper
             if (imported != null && existing != null) {
                 reviewDecisions.dismissPair(MediaReviewDecisionStore.PairKind.EXACT, imported.id, existing.id)
             }
-            val autoAdded = autoAddNewImports(before)
+            val autoAdded = imports.enqueue(raw.inserted)
             Round4DuplicateImportAudit.resolve(match)
             _events.send(
                 "已按你的决定导入：${match.sourceName}${if (autoAdded > 0) "；已加入轮播" else ""}。这对已复核副本不会在完全重复清理中反复提示"
@@ -482,7 +456,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
     fun refreshLocalCopyStats() {
         importGuard {
             val found = repo.syncLocalImportDir()
-            addFresh(found.added)
+            imports.enqueue(found.added)
             _localCopyStats.value = repo.localCopyStats()
         }
     }
@@ -490,7 +464,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
     fun syncLocalImportDir(showMessage: Boolean = true) {
         importGuard {
             val result = repo.syncLocalImportDir()
-            val autoAdded = addFresh(result.added)
+            val autoAdded = imports.enqueue(result.added)
             _localCopyStats.value = repo.localCopyStats()
             if (showMessage && (result.addedTotal > 0 || result.retainedMissing > 0)) {
                 _events.send("已同步复制保存目录：新增 ${result.addedTotal} 项，自动加入轮播 $autoAdded 项，暂不可用但已保留 ${result.retainedMissing} 项")
@@ -547,15 +521,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
             _events.send("未读取到可导入的图片或视频")
             return
         }
-        val preflight = importDeduplicator.preflight(repo, uris)
-        if (preflight.acceptedUris.isEmpty()) return
-        val before = libraryIdsSnapshot()
-        val raw = repo.importFromUrisCopied(preflight.acceptedUris)
-        if (preflight.duplicateCount > 0) importDeduplicator.resolveBatchTargets(repo, preflight, before)
-        val result = raw.copy(skipped = raw.skipped + preflight.duplicateCount)
-        importGroupAssigner.assignFresh(before, groupTag)
-        val autoAdded = autoAddNewImports(before)
-        _events.send(importMessage(result, autoAdded, preflight.duplicateCount, groupTag))
+        val batch = imports.collect(uris, groupTag)
+        _events.send(importMessage(batch.result, batch.queued, batch.duplicates, batch.group))
     }
 
     private data class DeleteResult(val deleted: Int, val keptActive: Int)
@@ -640,50 +607,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
         return DeleteResult(repo.deleteMany(fresh), 0)
     }
 
-    private suspend fun libraryIdsSnapshot(): Set<String> = repo.allSnapshot().mapTo(HashSet()) { it.id }
-
-    private suspend fun reconcileExactImports(
-        beforeIds: Set<String>,
-        raw: WallpaperRepository.ImportResult,
-    ): Pair<WallpaperRepository.ImportResult, Int> {
-        if (raw.total <= 0) return raw to 0
-        val decision = importDeduplicator.inspectNewImports(repo, beforeIds)
-        if (decision.exactDuplicates.isEmpty()) return raw to 0
-        val removed = repo.deleteMany(decision.exactDuplicates)
-        if (removed == 0) return raw to 0
-        val retained = if (removed == decision.exactDuplicates.size) emptySet() else libraryIdsSnapshot()
-        val actuallyRemoved = decision.exactDuplicates.filterNot { it.id in retained }
-        val duplicateImages = actuallyRemoved.count { it.type == WallpaperType.STATIC }
-        val duplicateVideos = actuallyRemoved.size - duplicateImages
-        val adjusted = raw.copy(
-            addedImage = (raw.addedImage - duplicateImages).coerceAtLeast(0),
-            addedVideo = (raw.addedVideo - duplicateVideos).coerceAtLeast(0),
-            skipped = raw.skipped + removed,
-        )
-        return adjusted to removed
-    }
-
-    private suspend fun autoAddNewImports(beforeIds: Set<String>): Int {
-        if (!_addImports.value) return 0
-        return addFresh(repo.allSnapshot().filter { it.id !in beforeIds })
-    }
-
-    private suspend fun addFresh(fresh: List<WallpaperEntity>): Int {
-        if (!_addImports.value || fresh.isEmpty()) return 0
-        val result = PlaybackOrderCoordinator.addMembers(appContext, fresh)
-        WallpaperDebugLog.i(
-            "import", "batch_auto_added_to_carousel", "imported" to fresh.size, "queueSize" to result.queueSize,
-            "current" to WallpaperDebugLog.uri(result.currentUri), "first" to WallpaperDebugLog.uri(result.firstUri), "revision" to result.revision,
-        )
-        return fresh.size
-    }
-
-    private fun duplicateImportMessage(preflight: Round4ImportDeduplicator.Preflight): String {
-        val names = preflight.duplicateNames.take(3).joinToString("、")
-        val suffix = if (preflight.duplicateCount > 3) " 等 ${preflight.duplicateCount} 项" else ""
-        return "发现重复壁纸：$names$suffix；与图库已有内容完全相同，已在复制和入库前跳过"
-    }
-
     private fun importMessage(
         r: WallpaperRepository.ImportResult,
         autoAdded: Int = 0,
@@ -712,7 +635,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app), SharedPreferen
     private fun formatBytes(bytes: Long): String = MediaMetadataFormatter.formatBytes(bytes)
 
     private companion object {
-        const val KEY_ADD_IMPORTS = "add_imports_to_carousel"
         const val KEY_GALLERY_VIEW_MODE = "gallery_view_mode"
         const val DELETE_HANDOFF_TIMEOUT_MS = 5_000L
     }

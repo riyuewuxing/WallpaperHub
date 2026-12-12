@@ -3,7 +3,6 @@ package com.wallpaperhub.data.repo
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import com.wallpaperhub.analysis.ExactDuplicateScanner
 import com.wallpaperhub.analysis.MediaDigest
 import com.wallpaperhub.data.db.AppDatabase
 import com.wallpaperhub.data.db.CURRENT_MEDIA_ANALYSIS_VERSION
@@ -19,9 +18,6 @@ import java.io.InputStream
 class Round4ImportDeduplicator(context: Context) {
     private val appContext = context.applicationContext
     private val analysisDao = AppDatabase.getInstance(appContext).mediaAnalysisDao()
-    private val exactScanner = ExactDuplicateScanner(appContext, analysisDao)
-
-    data class Decision(val exactDuplicates: List<WallpaperEntity>)
 
     data class DuplicateMatch(
         val sourceUri: Uri,
@@ -41,8 +37,6 @@ class Round4ImportDeduplicator(context: Context) {
         val duplicateCount: Int get() = duplicates.size
         val duplicateNames: List<String> get() = duplicates.map { it.sourceName }
     }
-
-    suspend fun prepareBaseline(repository: WallpaperRepository, beforeIds: Set<String>) = Unit
 
     suspend fun preflight(repository: WallpaperRepository, uris: List<Uri>): Preflight = withContext(Dispatchers.IO) {
         Round4DuplicateImportAudit.dismiss()
@@ -118,9 +112,8 @@ class Round4ImportDeduplicator(context: Context) {
      * newly-created library entity so the UI can offer the same direct "view original" action.
      */
     suspend fun resolveBatchTargets(
-        repository: WallpaperRepository,
         preflight: Preflight,
-        beforeIds: Set<String>,
+        fresh: List<WallpaperEntity>,
     ): Preflight = withContext(Dispatchers.IO) {
         if (preflight.duplicates.none { it.existingWallpaper == null }) return@withContext preflight
         val wantedHashes = preflight.duplicates
@@ -130,7 +123,6 @@ class Round4ImportDeduplicator(context: Context) {
             .toSet()
         if (wantedHashes.isEmpty()) return@withContext preflight
 
-        val fresh = repository.allSnapshot().filter { it.id !in beforeIds }
         val targetByHash = linkedMapOf<String, WallpaperEntity>()
         for (entity in fresh) {
             val hash = existingHash(entity) ?: continue
@@ -144,20 +136,6 @@ class Round4ImportDeduplicator(context: Context) {
         )
         Round4DuplicateImportAudit.publish(resolved.duplicates)
         resolved
-    }
-
-    suspend fun inspectNewImports(repository: WallpaperRepository, beforeIds: Set<String>): Decision {
-        val after = repository.allSnapshot()
-        val newItems = after.filter { it.id !in beforeIds }
-        if (newItems.isEmpty()) return Decision(emptyList())
-        exactScanner.scan(after)
-        val existingHashes = beforeIds.mapNotNull { id -> analysisDao.findByWallpaperId(id)?.sha256 }.filter { it.isNotBlank() }.toHashSet()
-        val acceptedNewHashes = hashSetOf<String>()
-        val duplicates = newItems.filter { entity ->
-            val hash = analysisDao.findByWallpaperId(entity.id)?.sha256?.takeIf { it.isNotBlank() } ?: return@filter false
-            hash in existingHashes || !acceptedNewHashes.add(hash)
-        }
-        return Decision(duplicates)
     }
 
     private data class SourceCandidate(

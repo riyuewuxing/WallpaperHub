@@ -156,7 +156,7 @@ interface WallpaperDao {
     @Update(entity = WallpaperEntity::class)
     suspend fun setOrder(batch: List<OrderPatch>): Int
 
-    @Query("UPDATE wallpapers SET inPlaylist = 0, playlistOrder = 0, playlistBaseOrder = 0 WHERE inPlaylist = 1")
+    @Query("UPDATE wallpapers SET inPlaylist = 0, playlistOrder = 0 WHERE inPlaylist = 1")
     suspend fun clearMembership()
 
     @Query("UPDATE wallpapers SET groupTag = :tag WHERE id IN (:ids)")
@@ -175,8 +175,34 @@ interface WallpaperDao {
     suspend fun updateTransform(id: String, scale: Float, x: Float, y: Float, mode: String)
 
 
-    @Query("SELECT uri FROM wallpapers")
-    suspend fun allUris(): List<String>
+    @Query("SELECT uri FROM wallpapers ORDER BY uri LIMIT :n")
+    suspend fun firstUris(n: Int): List<String>
+
+    @Query("SELECT uri FROM wallpapers WHERE uri > :after ORDER BY uri LIMIT :n")
+    suspend fun nextUris(after: String, n: Int): List<String>
+
+    @Transaction
+    suspend fun allUris(): List<String> = WallpaperPageReader.seek(
+        first = { firstUris(it) },
+        tied = { _, _ -> emptyList() }, // UNIQUE index
+        beyond = { last, n -> nextUris(last, n) },
+    )
+
+    // Limit the cold-start migration to records under the old app-owned URI prefix.
+    // Real path ownership and symlink checks are still mandatory at the point of use.
+    @Query("SELECT * FROM wallpapers WHERE uri >= :lower AND uri < :upper AND uri > :after ORDER BY uri LIMIT :n")
+    suspend fun bySourceRange(lower: String, upper: String, after: String, n: Int): List<WallpaperEntity>
+
+    @Transaction
+    suspend fun inDirectory(prefix: String): List<WallpaperEntity> {
+        require(prefix.endsWith('/'))
+        val upper = prefix.dropLast(1) + '0' // '/' = U+002F, '0' = U+0030
+        return WallpaperPageReader.seek(
+            first = { bySourceRange(prefix, upper, "", it) },
+            tied = { _, _ -> emptyList() },
+            beyond = { last, n -> bySourceRange(prefix, upper, last.uri, n) },
+        )
+    }
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(entity: WallpaperEntity): Long

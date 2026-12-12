@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.conflate
@@ -47,7 +48,7 @@ class WallpaperRepository(
     private val dao: WallpaperDao
 ) {
 
-    // Keep before/after snapshots from selecting someone else's imports or folder scan.
+    // Do not let folder scans race in-flight copies. Ownership is determined by insert receipts.
     internal val importMutex = kotlinx.coroutines.sync.Mutex()
     private val repositoryScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -55,7 +56,7 @@ class WallpaperRepository(
         repositoryScope.launch {
             cleanupOrphanedUriPermissions()
             try {
-                migrateInternalToExternal()
+                importMutex.withLock { migrateInternalToExternal() }
                 PlaybackOrderCoordinator.reconcile(context)
             } catch (e: Exception) {
                 android.util.Log.e("WallpaperRepository", "Failed to run internal to external migration (" + e.javaClass.simpleName + ")")
@@ -170,11 +171,17 @@ class WallpaperRepository(
     suspend fun importFromUrisCopied(
         uris: List<Uri>,
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> }
+    ): ImportResult = copyBatch(uris, null, onProgress)
+
+    internal suspend fun copyBatch(
+        uris: List<Uri>, group: String?,
+        onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
     ): ImportResult = withContext(Dispatchers.IO) {
         if (uris.isEmpty()) return@withContext ImportResult(0, 0, 0)
         var addedImage = 0
         var addedVideo = 0
         var skipped = 0
+        val inserted = mutableListOf<WallpaperEntity>()
         val total = uris.size
         var processed = 0
 
@@ -203,6 +210,7 @@ class WallpaperRepository(
                     WallpaperEntity(
                         id = UUID.randomUUID().toString(),
                         uri = copiedUri.toString(),
+                        groupTag = group,
                         type = type,
                         name = name,
                         addedAt = System.currentTimeMillis(),
@@ -219,6 +227,7 @@ class WallpaperRepository(
                     insertedIds.forEachIndexed { index, id ->
                         if (id != -1L) {
                             val entity = entitiesToInsert[index]
+                            inserted += entity
                             if (entity.type == WallpaperType.VIDEO) addedVideo++ else addedImage++
                         } else {
                             skipped++
@@ -231,7 +240,7 @@ class WallpaperRepository(
             onProgress(minOf(processed, total), total)
         }
 
-        ImportResult(addedImage, addedVideo, skipped)
+        ImportResult(addedImage, addedVideo, skipped, inserted)
     }
 
     suspend fun importFromTreeUriCopied(
@@ -306,7 +315,9 @@ class WallpaperRepository(
     data class ImportResult(
         val addedImage: Int,
         val addedVideo: Int,
-        val skipped: Int
+        val skipped: Int,
+        /** Exact successful rows returned by copyBatch, not a catalog-wide timestamp or ID diff. */
+        val inserted: List<WallpaperEntity> = emptyList(),
     ) {
         val total: Int get() = addedImage + addedVideo
     }
@@ -1086,9 +1097,11 @@ class WallpaperRepository(
     }
 
     suspend fun migrateInternalToExternal() = withContext(Dispatchers.IO) {
-        val all = dao.allSnapshot()
-        val pinned = protectedSources()
         val internalPrefix = context.filesDir.absolutePath
+        val full = Uri.fromFile(File(internalPrefix, "wallpapers")).toString() + "/"
+        val all = dao.inDirectory(full) + dao.inDirectory(full.replaceFirst("file:///", "file:/"))
+        if (all.isEmpty()) return@withContext
+        val pinned = protectedSources()
         val externalDir = context.getExternalFilesDir(null) ?: return@withContext
         val targetDir = File(externalDir, "wallpapers")
         if (!targetDir.exists()) {

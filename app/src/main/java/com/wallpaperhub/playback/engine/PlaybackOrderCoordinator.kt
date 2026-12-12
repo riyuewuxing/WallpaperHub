@@ -201,7 +201,10 @@ object PlaybackOrderCoordinator {
 
     suspend fun addMembers(context: Context, entities: List<WallpaperEntity>): Result = write(context) {
         val existing = dao.canonicalPlaylistSnapshot()
-        val additions = dao.findByUris(entities.uris()).filterNot { it.inPlaylist }
+        val expected = entities.associate { it.uri to it.id }
+        val additions = dao.findByUris(expected.keys.toList()).filter {
+            !it.inPlaylist && expected[it.uri] == it.id
+        }
         if (additions.isEmpty()) return@write snapshot()
         val rows = (existing + additions).sortedWith(
             compareByDescending<WallpaperEntity> { it.addedAt }.thenByDescending { it.id },
@@ -228,7 +231,8 @@ object PlaybackOrderCoordinator {
 
     private suspend fun Env.removeSelection(entities: List<WallpaperEntity>): Result {
         val old = dao.canonicalPlaylistSnapshot()
-        val removed = entities.uris().toSet()
+        val expected = entities.associate { it.uri to it.id }
+        val removed = old.filter { expected[it.uri] == it.id }.mapTo(HashSet()) { it.uri }
         val rows = old.filterNot { it.uri in removed }
         if (old.size == rows.size) return snapshot()
         val previous = current(old)
