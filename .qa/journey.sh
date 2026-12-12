@@ -45,11 +45,12 @@ adb shell am force-stop com.wallpaperhub
 adb shell am instrument -w -e class com.wallpaperhub.PublicFixture com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee out/fixture.log
 grep -q 'OK (1 test)' out/fixture.log
 for method in liveControls pages configurations; do
-  timeout 250s adb shell am instrument -w -e synthetic yes -e class "com.wallpaperhub.UiJourney#$method" com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$method.log" || echo "$method timeout" >>out/fail.txt
+  timeout 350s adb shell am instrument -w -e synthetic yes -e class "com.wallpaperhub.UiJourney#$method" com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$method.log" || echo "$method timeout" >>out/fail.txt
   grep -q 'OK (1 test)' "out/$method.log" || echo "$method failed" >>out/fail.txt
   adb shell am force-stop com.wallpaperhub
   adb pull /sdcard/Android/data/com.wallpaperhub/files/qa/. out >/dev/null 2>&1 || true
 done
+adb pull /sdcard/Android/data/com.wallpaperhub/files/qa/. out || true
 adb logcat -b crash -d > out/crash.log
 adb logcat -d -s WPH_UI WPH_TRACE AndroidRuntime > out/trace.txt
 grep 'WPH_UI' out/trace.txt | tail -65 || true

@@ -8,7 +8,10 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo as Node
-import androidx.test.core.app.ActivityScenario
+import android.content.Intent
+import android.view.KeyEvent
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wallpaperhub.data.db.AppDatabase
 import com.wallpaperhub.data.repo.PlaybackRepository
@@ -40,6 +43,27 @@ class UiJourney {
         check(InstrumentationRegistry.getArguments().getString("synthetic")=="yes")
         check(dao.count()==40 && dao.allSnapshot().all { it.id.startsWith("fixture-") })
     }
+    private fun withRoot(block:(UiJourney)->Unit) {
+        // Compose scenes animate continuously. ActivityScenario.waitForIdleSync may never return.
+        app.startActivity(Intent(app,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        note("launched")
+        repeat(50) {
+            if (ui.rootInActiveWindow?.packageName?.toString()==app.packageName && read().any { name(it)=="轮播" }) {
+                note("root ready")
+                block(this)
+                onActivity { it.finish() }
+                return
+            }
+            Thread.sleep(400)
+        }
+        error("No active library on this AVD")
+    }
+    private fun onActivity(fn: (MainActivity)->Unit) {
+        inst.runOnMainSync {
+            val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>().first()
+            fn(activity)
+        }
+    }
     private fun read(): List<Node> {
         val result = mutableListOf<Node>()
         fun visit(n: Node?, depth: Int) {
@@ -51,7 +75,7 @@ class UiJourney {
         return result
     }
     private fun name(n: Node) = (n.text ?: n.contentDescription ?: "").toString()
-    private fun screen(key: String, delay: Long=1300L) {
+    private fun screen(key: String, delay: Long=2100L) {
         Thread.sleep(delay)
         val image = checkNotNull(ui.takeScreenshot())
         val controls = read()
@@ -61,11 +85,11 @@ class UiJourney {
     }
     private fun click(label: String, optional: Boolean=false): Boolean {
         repeat(if (optional) 2 else 7) {
-            val match = read().lastOrNull { name(it)==label }
+            val match = ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)?.lastOrNull { name(it)==label } ?: read().lastOrNull { name(it)==label }
             var p = match
             while (p!=null && !p.isClickable) p = p.parent
             if (p!=null && p.isEnabled && p.performAction(Node.ACTION_CLICK)) {
-                Thread.sleep(450);return true
+                Thread.sleep(1150);return true
             }
             Thread.sleep(230)
         }
@@ -74,8 +98,9 @@ class UiJourney {
         return false
     }
     private fun back() {
-        inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        Thread.sleep(850)
+        ui.injectInputEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK),true)
+        ui.injectInputEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK),true)
+        Thread.sleep(1800)
     }
     private fun scroll() {
         read().firstOrNull { it.isScrollable }?.performAction(Node.ACTION_SCROLL_FORWARD)
@@ -109,7 +134,7 @@ class UiJourney {
             // Static, clearly marked injected renderer receipt for this UI trace only.
             plans.markRuntimeApplied(member.uri,0,expectedRevision=plans.getPlaylistState()!!.revision)
         }
-        ActivityScenario.launch(MainActivity::class.java).use {
+        withRoot {
             screen("01-injected-receipt",3600)
             if (click("轮播")) {
                 screen("02-flow")
@@ -158,7 +183,7 @@ class UiJourney {
     }
     @Test fun pages() {
         guard()
-        ActivityScenario.launch(MainActivity::class.java).use {
+        withRoot {
             screen("20-library",3000)
             for ((label,key) in listOf("筛选" to "filter","浏览选项" to "browse","导入壁纸" to "import")) {
                 if (click(label)) { screen("21-$key");leaveSheet() }
@@ -191,7 +216,7 @@ class UiJourney {
         guard()
         val theme = ThemeRepository(app)
         try {
-            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            withRoot { scenario ->
                 screen("40-portrait",2700)
                 scenario.onActivity { it.requestedOrientation=ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
                 screen("41-landscape",3800)
