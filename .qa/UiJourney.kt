@@ -89,7 +89,7 @@ class UiJourney {
             var p = match
             while (p!=null && !p.isClickable) p = p.parent
             if (p!=null && p.isEnabled && p.performAction(Node.ACTION_CLICK)) {
-                Thread.sleep(1150);return true
+                Thread.sleep(1500);return true
             }
             Thread.sleep(230)
         }
@@ -98,23 +98,30 @@ class UiJourney {
         return false
     }
     private fun back() {
-        ui.injectInputEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK),true)
-        ui.injectInputEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK),true)
-        Thread.sleep(1800)
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("input keyevent BACK"))
+            .use { it.readBytes() }
+        Thread.sleep(2150)
     }
     private fun scroll() {
         read().firstOrNull { it.isScrollable }?.performAction(Node.ACTION_SCROLL_FORWARD)
         Thread.sleep(850)
     }
     private fun leaveSheet() {
-        repeat(3) {
-            if (read().any { name(it)=="设置" } && read().none { name(it)=="播放设置" || name(it)=="Close sheet" }) return
-            back()
+        repeat(5) { n ->
+            val nodes=read()
+            if (nodes.any { name(it)=="设置" } && nodes.none { name(it)=="Drag handle" }) return
+            val handle=nodes.firstOrNull { name(it)=="Drag handle" }
+            if (n == 0 && handle != null && handle.performAction(Node.ACTION_DISMISS)) {
+                note("modal dismiss via action")
+                Thread.sleep(2350)
+            } else if (nodes.isEmpty()) Thread.sleep(1200) else back()
+            if (n==2) note("dismiss retry: "+read().map(::name).joinToString("|").take(125))
         }
     }
     private fun testPage(label: String, tag: String, steps: ()->Unit = {}) {
         if (!read().any { name(it)==label }) scroll()
-        if (click(label)) { screen(tag); steps(); back() }
+        if (!read().any { name(it)==label }) scroll()
+        if (click(label)) { screen(tag); steps(); back();Thread.sleep(1300) }
     }
     private fun finish() { assertTrue("unavailable controls: "+errors,errors.isEmpty()) }
     private fun state(size:Int, liked:Boolean) = runBlocking {
