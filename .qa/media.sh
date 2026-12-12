@@ -43,14 +43,18 @@ sleep 5
 adb exec-out screencap -p > out/empty.png
 adb shell am force-stop com.wallpaperhub
 adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT com.wallpaperhub/.wallpaper.VideoWallpaperService
-sleep 8
+for t in {1..45}; do
+  if adb logcat -d -s WPH_TRACE | grep 'surface_missing_target_uri' >/dev/null; then echo "observed new engine after $t polls"; break; fi
+  sleep 1
+done
+sleep 4
 adb exec-out screencap -p > out/new-user-system-preview.png
 adb logcat -d -s WPH_TRACE >out/neutral.txt
 adb shell input keyevent BACK
 adb shell am force-stop com.wallpaperhub
 grep -q 'surface_missing_target_uri' out/neutral.txt || echo "new installation preview missing" >>out/fail.txt
 if grep -q 'runtime_applied_committed' out/neutral.txt; then echo 'false frame receipt' >>out/fail.txt; fi
-python3 - <<'PY'
+python3 - <<'PY' || echo 'neutral contrast' >>out/fail.txt
 from PIL import Image,ImageStat
 im=Image.open('out/new-user-system-preview.png').convert('L')
 w,h=im.size

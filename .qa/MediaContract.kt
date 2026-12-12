@@ -90,6 +90,7 @@ class MediaContract {
         assertEquals(0,File(app.getExternalFilesDir(null),"wallpapers").listFiles()!!.count { it.extension=="partial" })
         Log.i("WPH_EXTRA","provider: "+(SystemClock.elapsedRealtime()-start)+" ms; exact="+duplicates.groups.size+
             " visual="+visual.groups.size+" unreadable="+visual.failed+" reused="+visual.reused+" unchanged=40")
+        Unit
     }
     @Test fun realPersistentCoordinator() = runBlocking {
         checkSynthetic()
@@ -136,5 +137,6 @@ class MediaContract {
         assertEquals(app.getSharedPreferences("test",0).getInt("point",-1),result.currentIndex)
         assertEquals(result.queue[(result.currentIndex+1)%result.queue.size],playback.getSession().nextPreviewUri)
         Log.i("WPH_EXTRA","persistent: restartMs="+(SystemClock.elapsedRealtime()-a)+" cursor="+result.currentIndex)
+        Unit
     }
 }
