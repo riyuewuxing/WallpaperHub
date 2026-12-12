@@ -62,6 +62,7 @@ jobs:
 
       - name: Generate test-only synthetic public fixtures
         run: |
+          python3 -c "import PIL" || python3 -m pip install --user pillow==13.0.0
           command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y ffmpeg)
           mkdir -p app/src/androidTest/assets app/src/androidTest/java/com/wallpaperhub
           cp .qa/PublicFixture.kt app/src/androidTest/java/com/wallpaperhub/
