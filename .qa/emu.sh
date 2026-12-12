@@ -16,10 +16,26 @@ adb shell wm dismiss-keyguard
 adb shell getprop ro.build.fingerprint | tee -a out/platform.txt
 adb shell wm size | tee -a out/platform.txt
 adb shell wm density | tee -a out/platform.txt
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+install_pair() {
+  adb install -r "$1"/app/build/outputs/apk/debug/app-debug.apk
+  adb install -r "$1"/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+  adb shell dumpsys package com.wallpaperhub | grep -E 'version(Name|Code)' | head
+}
+install_pair _old
 adb shell am instrument -w -e class com.wallpaperhub.PublicFixture com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee out/fixture.log
 grep -q 'OK (1 test)' out/fixture.log
+python3 .qa/compare.py old
+adb shell am force-stop com.wallpaperhub
+install_pair .
+exercise() {
+  adb shell am instrument -w -e synthetic yes -e class "com.wallpaperhub.V2DeviceContract#$1" com.wallpaperhub.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$1.log"
+  grep -q 'OK (1 test)' "out/$1.log"
+  adb shell am force-stop com.wallpaperhub
+}
+exercise inspectUpgrade
+python3 .qa/compare.py candidate
+exercise weightedMixedPlan
+exercise afterProcessRestart
 python3 .qa/visit.py
 adb logcat -b crash -d > out/crash.log
 adb shell dumpsys meminfo com.wallpaperhub >out/mem.txt

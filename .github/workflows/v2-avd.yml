@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: wallpaperhub-v2-avd-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-and-test:
@@ -62,6 +62,22 @@ jobs:
           mkdir -p app/src/androidTest/assets app/src/androidTest/java/com/wallpaperhub
           cp .qa/PublicFixture.kt app/src/androidTest/java/com/wallpaperhub/
           ffmpeg -v error -f lavfi -i testsrc2=size=320x480:rate=24 -t 6 -c:v libx264 -pix_fmt yuv420p -movflags +faststart app/src/androidTest/assets/sample.mp4
+      - name: Original public release source (no private access)
+        uses: actions/checkout@v4
+        with:
+          ref: bc8725e5ace9d1b8749f3aee09e64552c4fbc1c5
+          path: _old
+          persist-credentials: false
+      - name: Build previous snapshot and fixture on same development signing key
+        run: |
+          mkdir -p _old/app/src/androidTest
+          cp -r app/src/androidTest/* _old/app/src/androidTest/
+          cp .qa/V2DeviceContract.kt app/src/androidTest/java/com/wallpaperhub/
+          cp gradle/wrapper/gradle-wrapper.properties _old/gradle/wrapper/
+          cd _old
+          sed -i '/maven.aliyun.com/d' settings.gradle.kts
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-configuration-cache --max-workers=2 --stacktrace
       - name: Test-only APKs
         shell: bash
         run: |
@@ -74,7 +90,7 @@ jobs:
         if: always()
         run: |
           mkdir -p out
-          find app/build/outputs benchmark/build/outputs -name '*.apk' -exec sha256sum {} + | tee out/apps.sha256
+          find _old/app/build/outputs app/build/outputs benchmark/build/outputs -name '*.apk' -exec sha256sum {} + | tee out/apps.sha256
           find out -name '*.png' -exec sha256sum {} + | tee out/frames.sha256
       - name: Evidence
         if: always()

@@ -671,7 +671,7 @@ private fun LibrarySegmentedTabs(
             )
             Surface(
                 modifier = Modifier
-                    .offset(x = indicatorX)
+                    .offset { androidx.compose.ui.unit.IntOffset(indicatorX.roundToPx(), 0) }
                     .width(segmentWidth)
                     .fillMaxHeight(),
                 shape = CircleShape,

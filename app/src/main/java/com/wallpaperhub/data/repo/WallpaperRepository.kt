@@ -51,7 +51,7 @@ class WallpaperRepository(
                 migrateInternalToExternal()
                 PlaybackOrderCoordinator.reconcile(context)
             } catch (e: Exception) {
-                android.util.Log.e("WallpaperRepository", "Failed to run internal to external migration", e)
+                android.util.Log.e("WallpaperRepository", "Failed to run internal to external migration (" + e.javaClass.simpleName + ")")
             }
         }
     }
@@ -323,7 +323,7 @@ class WallpaperRepository(
             try {
                 val file = File(path).canonicalFile
                 val localRoot = root.canonicalFile
-                file.path.startsWith(localRoot.path) && !file.exists()
+                localRoot.isDirectory && localRoot.canRead() && LocalMediaGuard.owns(localRoot, file) && !file.exists()
             } catch (_: Exception) {
                 false
             }
@@ -552,8 +552,10 @@ class WallpaperRepository(
             DocumentsContract.Document.COLUMN_MIME_TYPE
         )
 
+        val visited = HashSet<String>()
         while (!queue.isEmpty()) {
-            val parentId = queue.poll()
+            val parentId = queue.poll() ?: continue
+            if (!visited.add(parentId)) continue
             val childrenUri = try {
                 DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
             } catch (e: Exception) {
@@ -566,7 +568,7 @@ class WallpaperRepository(
                     val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
 
                     while (cursor.moveToNext()) {
-                        val childId = if (idIdx >= 0) cursor.getString(idIdx) else null ?: continue
+                        val childId = (if (idIdx >= 0) cursor.getString(idIdx) else null) ?: continue
                         val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
                         val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else "未命名"
 
@@ -579,7 +581,7 @@ class WallpaperRepository(
                     }
                 }
             } catch (e: Exception) {
-                android.util.Log.e("WallpaperRepository", "Error querying child documents for parent: $parentId", e)
+                android.util.Log.e("WallpaperRepository", "Error querying child documents (" + e.javaClass.simpleName + ")")
             }
         }
         return results
@@ -808,9 +810,10 @@ class WallpaperRepository(
     private fun collectLocalImportMediaFiles(root: File): List<File> {
         val result = mutableListOf<File>()
         root.walkTopDown()
-            .onEnter { directory -> directory.name != ".thumbnails" }
+            .onEnter { directory -> directory.name != ".thumbnails" &&
+                (directory == root || LocalMediaGuard.owns(root, directory)) }
             .forEach { file ->
-                if (file.isFile && file.name != ".nomedia" && isSupportedMediaFile(file)) {
+                if (file.isFile && file.length() > 0 && LocalMediaGuard.owns(root, file) && isSupportedMediaFile(file)) {
                     result += file
                 }
             }
@@ -824,22 +827,12 @@ class WallpaperRepository(
         val baseName = safeName.removeSuffix(".$extension").ifBlank { "wallpaper" }
         val target = File(importDir, "${System.currentTimeMillis()}_${UUID.randomUUID()}_$baseName.$extension")
 
-        var copySuccessful = false
-        try {
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                target.outputStream().use { output ->
-                    input.copyTo(output)
-                    copySuccessful = true
-                }
-            }
-        } catch (_: Exception) {
-        } finally {
-            if (!copySuccessful && target.exists()) {
-                target.delete()
-            }
-        }
-
-        return if (copySuccessful) Uri.fromFile(target) else null
+        return try {
+            val ok = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                LocalMediaGuard.copy(input, target)
+            } == true
+            if (ok) Uri.fromFile(target) else null
+        } catch (_: Exception) { null }
     }
 
     private fun extensionFor(displayName: String, mime: String): String {
@@ -884,7 +877,7 @@ class WallpaperRepository(
         try {
             val target = File(uri.path ?: return).canonicalFile
             val root = localImportDir().canonicalFile
-            if (target.path.startsWith(root.path)) {
+            if (LocalMediaGuard.owns(root, target)) {
                 target.delete()
             }
         } catch (_: Exception) {
@@ -945,7 +938,7 @@ class WallpaperRepository(
                 val mime = getSafeMimeType(uri)
                 val copiedUri = copyToLocalImportDir(uri, wallpaper.name, mime)
                 if (copiedUri != null) {
-                    dao.update(wallpaper.copy(uri = copiedUri.toString()))
+                    if (dao.replaceSource(wallpaper.id, wallpaper.uri, copiedUri.toString()) != 1) continue
                     if (wallpaper.inPlaylist) changedPlaylistUri = true
                     releasePersistedReadPermissionIfHeld(uri)
                     excessCount--
@@ -997,14 +990,14 @@ class WallpaperRepository(
             }
             if (removedPlaylistMember) PlaybackOrderCoordinator.reconcile(context)
         } catch (e: Exception) {
-            android.util.Log.e("WallpaperRepository", "Error evicting folder permissions LRU", e)
+            android.util.Log.e("WallpaperRepository", "Error evicting folder permissions LRU (" + e.javaClass.simpleName + ")")
         }
     }
 
     private fun getSafeMimeType(uri: Uri): String {
         var mime = try {
             context.contentResolver.getType(uri).orEmpty()
-        } catch (_: SecurityException) {
+        } catch (_: Exception) {
             ""
         }
         if (mime.isEmpty()) {
@@ -1037,7 +1030,7 @@ class WallpaperRepository(
             }
             Triple(width, height, duration)
         } catch (e: Exception) {
-            android.util.Log.w("WallpaperRepository", "Failed to extract video meta for $uri", e)
+            android.util.Log.w("WallpaperRepository", "Failed to extract video meta (" + e.javaClass.simpleName + ")")
             Triple(null, null, null)
         } finally {
             try {
@@ -1074,14 +1067,14 @@ class WallpaperRepository(
                         }
                     }
                 } catch (e: Exception) {
-                    android.util.Log.w("WallpaperRepository", "Failed to parse EXIF orientation for $uri", e)
+                    android.util.Log.w("WallpaperRepository", "Failed to parse EXIF orientation (" + e.javaClass.simpleName + ")")
                 }
                 Triple(width, height, null)
             } else {
                 Triple(null, null, null)
             }
         } catch (e: Exception) {
-            android.util.Log.w("WallpaperRepository", "Failed to extract image meta for $uri", e)
+            android.util.Log.w("WallpaperRepository", "Failed to extract image meta (" + e.javaClass.simpleName + ")")
             Triple(null, null, null)
         }
     }
@@ -1104,12 +1097,8 @@ class WallpaperRepository(
                     WallpaperType.VIDEO -> extractVideoMeta(finalUri)
                     WallpaperType.STATIC -> extractImageMeta(finalUri)
                 }
-                dao.update(wallpaper.copy(
-                    uri = finalUri.toString(),
-                    width = wallpaper.width ?: meta.first,
-                    height = wallpaper.height ?: meta.second,
-                    duration = wallpaper.duration ?: meta.third
-                ))
+                if (dao.replaceSource(wallpaper.id, wallpaper.uri, finalUri.toString(),
+                        meta.first, meta.second, meta.third) != 1) continue
                 if (wallpaper.inPlaylist) changedPlaylistUri = true
                 releasePersistedReadPermissionIfHeld(uri)
                 migratedCount++
@@ -1138,27 +1127,16 @@ class WallpaperRepository(
             if (uri.scheme == "file") {
                 val path = uri.path ?: continue
                 val file = File(path)
-                if (path.startsWith(internalPrefix) && file.exists()) {
-                    val targetFile = File(targetDir, file.name)
-                    var copySuccessful = false
-                    try {
-                        file.inputStream().use { input ->
-                            targetFile.outputStream().use { output ->
-                                input.copyTo(output)
-                                copySuccessful = true
-                            }
-                        }
-                    } catch (e: Exception) {
-                        android.util.Log.e("WallpaperRepository", "Failed to copy file from $file to $targetFile during migration", e)
-                    }
-
-                    if (copySuccessful) {
-                        val newUri = Uri.fromFile(targetFile).toString()
-                        dao.update(wallpaper.copy(uri = newUri))
+                if (LocalMediaGuard.owns(File(internalPrefix, "wallpapers"), file) && file.isFile) {
+                    // Existing external names are never overwritten, even on a retry after a crash.
+                    val candidate = File(targetDir, file.name)
+                    val targetFile = if (candidate.exists()) File(targetDir, UUID.randomUUID().toString() + "_" + file.name) else candidate
+                    val copied = runCatching { file.inputStream().use { LocalMediaGuard.copy(it, targetFile) } }
+                        .getOrDefault(false)
+                    if (copied && dao.replaceSource(wallpaper.id, wallpaper.uri, Uri.fromFile(targetFile).toString()) == 1) {
                         if (wallpaper.inPlaylist) changedPlaylistUri = true
-                        try {
-                            file.delete()
-                        } catch (_: Exception) {}
+                        // Keep the original until an explicit, separately confirmed cleanup. The
+                        // active service or a rollback may still have that URI open.
                     }
                 }
             }

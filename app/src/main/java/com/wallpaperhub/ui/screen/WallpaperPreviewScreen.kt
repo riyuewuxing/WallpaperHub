@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -117,9 +118,9 @@ fun WallpaperPreviewScreen(
         return
     }
 
-    var scale by rememberSaveable(item.id, initialScale) { mutableStateOf(initialScale) }
-    var offsetX by rememberSaveable(item.id, initialOffset.first) { mutableStateOf(initialOffset.first) }
-    var offsetY by rememberSaveable(item.id, initialOffset.second) { mutableStateOf(initialOffset.second) }
+    var scale by rememberSaveable(item.id, initialScale) { mutableFloatStateOf(initialScale) }
+    var offsetX by rememberSaveable(item.id, initialOffset.first) { mutableFloatStateOf(initialOffset.first) }
+    var offsetY by rememberSaveable(item.id, initialOffset.second) { mutableFloatStateOf(initialOffset.second) }
     var previewMode by rememberSaveable(item.id) { mutableStateOf("clean") }
     var scaleModeValue by rememberSaveable(item.id, item.cropScaleMode) {
         mutableStateOf(MediaScaleMode.fromPersisted(item.cropScaleMode).persistedValue)

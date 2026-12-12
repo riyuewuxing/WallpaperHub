@@ -49,15 +49,18 @@ interface WallpaperDao {
     @Query("SELECT * FROM wallpapers WHERE isFavorite = 1 ORDER BY addedAt DESC, id DESC")
     fun observeFavorites(): Flow<List<WallpaperEntity>>
 
-    /** Concrete full plan consumed by UI + WallpaperService. */
-    @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 ORDER BY playlistOrder ASC, id ASC")
-    fun observePlaylist(): Flow<List<WallpaperEntity>>
+    /** Unique membership projection; occurrence slots are in playlist_blocks. */
+    fun observePlaylist(): Flow<List<WallpaperEntity>> =
+        observeAllInvalidationSignal().map { playlistSnapshot() }
 
     @Query("SELECT uri FROM wallpapers WHERE inPlaylist = 1 ORDER BY playlistOrder ASC, id ASC")
     fun observePlaylistUris(): Flow<List<String>>
 
-    @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 ORDER BY playlistOrder ASC, id ASC")
-    suspend fun playlistSnapshot(): List<WallpaperEntity>
+    @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 ORDER BY playlistOrder ASC, id ASC LIMIT :limit OFFSET :offset")
+    suspend fun playlistPage(limit: Int, offset: Int): List<WallpaperEntity>
+
+    suspend fun playlistSnapshot(): List<WallpaperEntity> =
+        WallpaperPageReader.readAll { limit, offset -> playlistPage(limit, offset) }
 
     @Query("SELECT uri FROM wallpapers WHERE inPlaylist = 1 ORDER BY playlistOrder ASC, id ASC")
     suspend fun playlistUriSnapshot(): List<String>
@@ -66,8 +69,11 @@ interface WallpaperDao {
      * Canonical membership order is always import time newest -> oldest. playlistOrder is a runtime
      * plan and playlistBaseOrder is retained only for database/backward compatibility.
      */
-    @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 ORDER BY addedAt DESC, id DESC")
-    suspend fun canonicalPlaylistSnapshot(): List<WallpaperEntity>
+    @Query("SELECT * FROM wallpapers WHERE inPlaylist = 1 ORDER BY addedAt DESC, id DESC LIMIT :limit OFFSET :offset")
+    suspend fun canonicalPage(limit: Int, offset: Int): List<WallpaperEntity>
+
+    suspend fun canonicalPlaylistSnapshot(): List<WallpaperEntity> =
+        WallpaperPageReader.readAll { limit, offset -> canonicalPage(limit, offset) }
 
     @Query("SELECT * FROM wallpapers WHERE id = :id LIMIT 1")
     suspend fun findById(id: String): WallpaperEntity?
@@ -92,6 +98,11 @@ interface WallpaperDao {
 
     @Query("UPDATE wallpapers SET groupTag = :tag WHERE id IN (:ids)")
     suspend fun assignGroup(ids: List<String>, tag: String?)
+
+    @Query("UPDATE wallpapers SET uri=:newUri, width=COALESCE(width,:w), height=COALESCE(height,:h), " +
+        "duration=COALESCE(duration,:durationMs) WHERE id=:id AND uri=:oldUri")
+    suspend fun replaceSource(id: String, oldUri: String, newUri: String,
+        w: Int? = null, h: Int? = null, durationMs: Long? = null): Int
 
     @Query("UPDATE wallpapers SET name = :name WHERE id = :id")
     suspend fun renameOnly(id: String, name: String)

@@ -25,18 +25,18 @@ object PrivateFileUriHelper {
                 val externalDir = context.getExternalFilesDir(null)
                 val authority = "${context.packageName}.fileprovider"
                 
-                if (file.absolutePath.startsWith(filesDir.absolutePath)) {
+                if (com.wallpaperhub.data.repo.LocalMediaGuard.owns(File(filesDir, "wallpapers"), file)) {
                     return try {
                         FileProvider.getUriForFile(context, authority, file)
                     } catch (e: Exception) {
-                        android.util.Log.e("PrivateFileUriHelper", "Failed to get content URI for $file", e)
+                        android.util.Log.e("PrivateFileUriHelper", "Private media unavailable (" + e.javaClass.simpleName + ")")
                         uri
                     }
-                } else if (externalDir != null && file.absolutePath.startsWith(externalDir.absolutePath)) {
+                } else if (externalDir != null && com.wallpaperhub.data.repo.LocalMediaGuard.owns(File(externalDir, "wallpapers"), file)) {
                     return try {
                         FileProvider.getUriForFile(context, authority, file)
                     } catch (e: Exception) {
-                        android.util.Log.e("PrivateFileUriHelper", "Failed to get content URI for $file in external", e)
+                        android.util.Log.e("PrivateFileUriHelper", "Private media unavailable (" + e.javaClass.simpleName + ")")
                         uri
                     }
                 }

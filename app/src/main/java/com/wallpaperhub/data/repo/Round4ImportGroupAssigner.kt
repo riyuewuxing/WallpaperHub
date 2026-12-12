@@ -16,7 +16,7 @@ class Round4ImportGroupAssigner(context: Context) {
             ?: return 0
         val fresh = dao.allSnapshot().filter { it.id !in beforeIds }
         if (fresh.isEmpty()) return 0
-        dao.updateAll(fresh.map { it.copy(groupTag = tag) })
+        fresh.map { it.id }.chunked(800).forEach { dao.assignGroup(it, tag) }
         return fresh.size
     }
 }
